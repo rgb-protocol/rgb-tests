@@ -6220,3 +6220,79 @@ fn builder_rejects_null_seal() {
     let res = builder.add_fungible_state("assetOwner", null_seal, 600u64);
     assert!(matches!(res, Err(BuilderError::NullSeal)));
 }
+
+#[serial]
+#[test]
+fn reorg_restored_witness_revalidates_every_bundle() {
+    initialize();
+    connect_reorg_nodes();
+
+    let mut wlt_1 = BpTestWallet::with(&DescriptorType::Wpkh, Some(INSTANCE_2), true);
+    let mut wlt_2 = BpTestWallet::with(&DescriptorType::Wpkh, Some(INSTANCE_2), true);
+
+    // wlt_2 issues 2 assets on the same UTXO
+    let asset_schema = AssetSchema::Nia;
+    let amt_1 = 600;
+    let amt_2 = 300;
+    let utxo = wlt_2.get_utxo(None);
+    let contract_id_1 = wlt_2.issue_nia(amt_1, Some(&utxo));
+    let contract_id_2 = wlt_2.issue_nia(amt_2, Some(&utxo));
+    let schema_id = wlt_2.schema_id(contract_id_1);
+
+    // create the seal utxos while the reorg nodes are still connected, so
+    // they exist on both chains
+    let utxo_1_1 = wlt_1.get_utxo(None);
+    let utxo_2_1 = wlt_2.get_utxo(None);
+    mine_custom(false, INSTANCE_2, 6);
+    disconnect_reorg_nodes();
+
+    // W: mined on instance 2 only. wlt_2 spends asset 1, automatically moving
+    // asset 2, so W anchors one bundle per contract
+    let amt_sent = 400;
+    let invoice = wlt_1.invoice(
+        contract_id_1,
+        schema_id,
+        amt_sent,
+        InvoiceType::Blinded(Some(utxo_1_1)),
+    );
+    let (_, tx_w) = wlt_2.send_to_invoice(&mut wlt_1, invoice, Some(1000), None, None);
+    wlt_2.check_allocations(contract_id_1, asset_schema, vec![amt_1 - amt_sent], false);
+    wlt_2.check_allocations(contract_id_2, asset_schema, vec![amt_2], false);
+
+    // reorg: W disappears, so both its bundles become invalid and the issued
+    // allocations are back
+    wlt_1.switch_to_instance(INSTANCE_3);
+    wlt_2.switch_to_instance(INSTANCE_3);
+    let txid_w = txid_bp_to_bitcoin(tx_w.txid());
+    assert_eq!(wlt_2.get_witness_ord(&txid_w), WitnessOrd::Archived);
+    wlt_2.check_allocations(contract_id_1, asset_schema, vec![amt_1], false);
+    wlt_2.check_allocations(contract_id_2, asset_schema, vec![amt_2], false);
+
+    // W gets mined on instance 3 as well
+    broadcast_tx_and_mine(&tx_w, INSTANCE_3);
+    wlt_1.sync_and_update_witnesses(None);
+    wlt_1.check_allocations(contract_id_1, asset_schema, vec![amt_sent], false);
+
+    // before wlt_2 updates its witnesses, wlt_1 pays it back part of asset 1:
+    // the consignment carries W, but only asset 1's bundle of it
+    let amt_back = 100;
+    let invoice = wlt_2.invoice(
+        contract_id_1,
+        schema_id,
+        amt_back,
+        InvoiceType::Blinded(Some(utxo_2_1)),
+    );
+    wlt_1.send_to_invoice(&mut wlt_2, invoice, Some(1000), None, None);
+
+    // accepting the consignment has already restored W's ord, so updating
+    // witnesses detects no ord change: every bundle W anchors, asset 2's
+    // included, must have been revalidated already
+    wlt_2.sync_and_update_witnesses(None);
+    wlt_2.check_allocations(
+        contract_id_1,
+        asset_schema,
+        vec![amt_1 - amt_sent, amt_back],
+        false,
+    );
+    wlt_2.check_allocations(contract_id_2, asset_schema, vec![amt_2], false);
+}
