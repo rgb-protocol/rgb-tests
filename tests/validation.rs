@@ -6482,11 +6482,10 @@ fn validate_consignment_script_bytes_fill_reversed_range() {
 }
 
 #[test]
-#[ignore = "find with an empty fragment panics in windows(0)"]
 fn validate_consignment_script_bytes_find_empty_fragment() {
     let Some(completed) = child_case("validate_consignment_script_bytes_find_empty_fragment")
     else {
-        // searching for an empty fragment makes `windows(0)` panic before the closure can bail
+        // find an empty fragment in s16[0], which should fail cleanly
         let code = rgbasm! {
             put     s16[0], b"banana";
             put     s16[1], b"";
