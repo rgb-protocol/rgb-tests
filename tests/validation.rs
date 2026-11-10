@@ -6342,7 +6342,7 @@ fn transfer_with_script(
 /// code bytes are therefore laid out as ISAE text: ascending, deduplicated, space separated names
 /// of two to eight characters starting with a capital letter, so that `IsaSeg` renders them back
 /// unchanged.
-fn colliding_libraries(payload: &[u8]) -> (Lib, Lib) {
+fn colliding_libraries(payload: &[u8]) -> (Lib, String, Vec<u8>) {
     // 0x4120 little-endian is " A": a separator followed by the start of a name
     const CODE_A_LEN: usize = 0x4120;
     const CODE_B_LEN: usize = CODE_A_LEN - 0x100;
@@ -6364,32 +6364,62 @@ fn colliding_libraries(payload: &[u8]) -> (Lib, Lib) {
         String::from_utf8((CODE_A_LEN as u16).to_le_bytes().to_vec()).unwrap()
     );
     let lib_reviewed = Lib::with("ALU", code_a.clone(), vec![], none!()).unwrap();
-    let lib_substituted = Lib::with(&isae_b, code_a[0x100..].to_vec(), vec![], none!()).unwrap();
-    assert_eq!(
-        lib_substituted.isae_segment(),
-        isae_b,
-        "ISAE segment must round trip"
-    );
-    (lib_reviewed, lib_substituted)
+    (lib_reviewed, isae_b, code_a[0x100..].to_vec())
+}
+
+/// Strict encoding of a library with the given ISAE segment and code and with empty data and libs
+/// segments, built by hand since `Lib::with` may refuse the segment
+fn lib_strict_bytes(isae: &str, code: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![u8::try_from(isae.split(' ').count()).unwrap()];
+    for name in isae.split(' ') {
+        bytes.push(u8::try_from(name.len()).unwrap());
+        bytes.extend_from_slice(name.as_bytes());
+    }
+    bytes.extend_from_slice(&u16::try_from(code.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(code);
+    bytes.extend_from_slice(&[0, 0, 0]); // empty data and libs segments
+    bytes
 }
 
 #[test]
-#[ignore = "LibId truncates the ISAE segment length to one byte"]
 fn lib_id_is_injective() {
-    let (lib_reviewed, lib_substituted) = colliding_libraries(PASSING_CODE);
+    let (lib_reviewed, isae_b, code_b) = colliding_libraries(PASSING_CODE);
 
-    assert_ne!(lib_reviewed.isae_segment(), lib_substituted.isae_segment());
-    assert_ne!(lib_reviewed.code_segment(), lib_substituted.code_segment());
-    assert_ne!(lib_reviewed.id(), lib_substituted.id());
+    assert_ne!(lib_reviewed.isae_segment(), isae_b);
+    assert_ne!(lib_reviewed.code_segment(), code_b);
+    // either the second library cannot be built at all, or it must not share the first one's id
+    if let Ok(lib_substituted) = Lib::with(&isae_b, code_b, vec![], none!()) {
+        assert_eq!(
+            lib_substituted.isae_segment(),
+            isae_b,
+            "ISAE segment must round trip"
+        );
+        assert_ne!(lib_reviewed.id(), lib_substituted.id());
+    }
 }
 
 #[test]
-#[ignore = "LibId truncates the ISAE segment length to one byte"]
 fn validate_consignment_substituted_script() {
-    let (lib_reviewed, lib_substituted) = colliding_libraries(PASSING_CODE);
-    // the library is either refused when the rules are verified, or when the consignment is
-    let res =
-        transfer_with_script(lib_reviewed.id(), lib_substituted).map(|(consignment, rules)| {
+    let (lib_reviewed, isae_b, code_b) = colliding_libraries(PASSING_CODE);
+    let reviewed = lib_reviewed
+        .to_strict_serialized::<{ usize::MAX }>()
+        .unwrap();
+    assert_eq!(
+        lib_strict_bytes(&lib_reviewed.isae_segment(), lib_reviewed.code.as_ref()),
+        reviewed.as_slice(),
+        "hand-built library encoding must match the strict encoding"
+    );
+
+    // the substituted library may not be buildable through `Lib::with`, so it is decoded from its
+    // hand-built encoding, the way it would reach a validator from a peer
+    let substituted = Confined::from_checked(lib_strict_bytes(&isae_b, &code_b));
+    // the library is refused when decoded, when the rules are verified, or when the consignment is
+    let res = Lib::from_strict_serialized::<{ usize::MAX }>(substituted)
+        .map_err(|_| ())
+        .and_then(|lib_substituted| {
+            transfer_with_script(lib_reviewed.id(), lib_substituted).map_err(|_| ())
+        })
+        .map(|(consignment, rules)| {
             let validation_config = ValidationConfig {
                 chain_net: ChainNet::BitcoinRegtest,
                 ..Default::default()
