@@ -7067,3 +7067,161 @@ fn reifier_does_not_abort_on_unbounded_length_prefix() {
          process: {child:?}"
     );
 }
+
+/// Phase 1 rebuilds the VM context with genesis.contract_id() for every operation and
+/// recomputes bundle.bundle_id() for every known transition, though the validator already
+/// holds both. A single bundle of K transfers over a K-output genesis therefore costs O(K^2)
+/// before any resolver is consulted. The doubling ratio must stay near 2x (linear); it is
+/// near 4x today, so this fails until the cached ids are threaded through. Ignored by default
+/// because it is a timing measurement.
+#[test]
+#[ignore = "perf: phase 1 is quadratic in the transition count until the cached ids are reused"]
+fn phase_1_is_linear_in_transition_count() {
+    let schema = Schema {
+        ffv: zero!(),
+        name: tn!("FanoutAsset"),
+        meta_types: none!(),
+        global_types: none!(),
+        owned_types: tiny_bmap! {
+            OS_ASSET => AssignmentDetails {
+                owned_state_schema: OwnedStateSchema::Fungible(FungibleType::Unsigned64Bit),
+                name: fname!("assetOwner"),
+                default_transition: TS_TRANSFER,
+            },
+        },
+        genesis: GenesisSchema {
+            metadata: none!(),
+            globals: none!(),
+            assignments: tiny_bmap! { OS_ASSET => Occurrences::OnceOrMore },
+            validator: None,
+        },
+        transitions: tiny_bmap! {
+            TS_TRANSFER => TransitionDetails {
+                transition_schema: TransitionSchema {
+                    metadata: none!(),
+                    globals: none!(),
+                    inputs: tiny_bmap! { OS_ASSET => Occurrences::NoneOrMore },
+                    assignments: none!(),
+                    validator: None,
+                },
+                name: fname!("transfer"),
+            },
+        },
+        default_assignment: Some(OS_ASSET),
+    };
+    let rules = SchemaDefinition::new(schema, none!(), none!())
+        .verify()
+        .unwrap();
+    let chain_net = ChainNet::BitcoinRegtest;
+    let validation_config = ValidationConfig {
+        chain_net,
+        ..Default::default()
+    };
+
+    let phase_1 = |k: u16| -> f64 {
+        let outpoint = Outpoint::from_str(
+            "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc:0",
+        )
+        .unwrap();
+        let mut builder = ContractBuilder::with(strict_dumb!(), rules.clone(), chain_net);
+        for i in 0..k {
+            let seal = BuilderSeal::Revealed(GenesisSeal::with_blinding(
+                outpoint.txid,
+                outpoint.vout,
+                i as u64,
+            ));
+            builder = builder.add_fungible_state_raw(OS_ASSET, seal, 1u64).unwrap();
+        }
+        let contract = builder.issue_contract_raw(42).unwrap().into_consignment();
+        let contract_id = contract.contract_id();
+        let gid = contract.genesis().id();
+
+        let transitions = (0..k)
+            .map(|i| {
+                let opout = Opout::new(gid, OS_ASSET, i);
+                let transition = Transition {
+                    contract_id,
+                    transition_type: TS_TRANSFER,
+                    inputs: NonEmptyOrdSet::with(opout).into(),
+                    ..strict_dumb!()
+                };
+                (opout, transition)
+            })
+            .collect::<Vec<_>>();
+        let input_map =
+            NonEmptyOrdMap::from_iter_checked(transitions.iter().map(|(o, t)| (*o, t.id())));
+        let known_transitions = NonEmptyVec::from_checked(
+            transitions
+                .iter()
+                .map(|(_, t)| KnownTransition::new(t.id(), t.clone()))
+                .collect::<Vec<_>>(),
+        );
+        let bundle = TransitionBundle {
+            input_map,
+            known_transitions,
+        };
+
+        let mut psbt = Psbt::from_unsigned_tx(Transaction {
+            version: Version::ONE,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: outpoint,
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence(0),
+                witness: Witness::new(),
+            }],
+            output: vec![TxOut {
+                value: bitcoin::Amount::ZERO,
+                script_pubkey: ScriptBuf::new_op_return([]),
+            }],
+        })
+        .unwrap();
+        psbt.inputs.get_mut(0).unwrap().witness_utxo = Some(TxOut {
+            value: bitcoin::Amount::from_sat(1000),
+            script_pubkey: ScriptBuf::new_p2a(),
+        });
+        let protocol_id = mpc::ProtocolId::from(contract_id);
+        psbt.outputs.get_mut(0).unwrap().set_opret_host();
+        psbt.outputs
+            .get_mut(0)
+            .unwrap()
+            .set_mpc_message(protocol_id, mpc::Message::from(bundle.bundle_id()))
+            .unwrap();
+        let (commitment, proof) = psbt.outputs.get_mut(0).unwrap().mpc_commit().unwrap();
+        psbt.outputs.get_mut(0).unwrap().opret_commit(commitment).unwrap();
+        psbt.set_opret_commitment(0);
+        let tx = psbt.extract_tx().unwrap();
+        let anchor = Anchor::new(
+            proof.to_merkle_proof(protocol_id).unwrap(),
+            DbcProof::Opret(OpretProof::strict_dumb()),
+        );
+        let wbundle = WitnessBundle::with(tx, anchor, bundle);
+        let consignment = Consignment::<true> {
+            transfer: true,
+            bundles: Confined::from_checked(vec![wbundle]),
+            genesis: contract.genesis,
+            ..strict_dumb!()
+        };
+
+        let context = (rules.schema(), consignment.contract_id());
+        let start = std::time::Instant::now();
+        Validator::<FilteredContractState<UnfilteredContractState>, _>::validate_deterministic(
+            &consignment,
+            &rules,
+            context,
+            &validation_config,
+        )
+        .unwrap();
+        start.elapsed().as_secs_f64()
+    };
+
+    let t0 = phase_1(500);
+    let t1 = phase_1(1000);
+    let t2 = phase_1(2000);
+    let ratio = t2 / t1;
+    println!("K=500 {t0:.2}s  K=1000 {t1:.2}s  K=2000 {t2:.2}s  doubling {ratio:.2}x");
+    assert!(
+        ratio < 2.6,
+        "phase 1 scales super-linearly in the transition count ({ratio:.2}x per doubling)"
+    );
+}
