@@ -7029,3 +7029,41 @@ fn phase_1_does_not_forget_a_failed_bundle() {
         "a resumed walk must not forget a failed bundle"
     );
 }
+
+/// The strict-types value reifier reserves a vector straight from a decoded length prefix
+/// (strict_read_list calls Vec::with_capacity(len) before reading any element). A schema type
+/// whose Sizing.max forces a u64 prefix makes that reservation hundreds of petabytes and the
+/// allocator aborts the process, which no caller can catch. The decode runs in a child so the
+/// abort cannot take the suite down; it aborts today, so this fails until the reifier bounds
+/// the reservation.
+#[test]
+fn reifier_does_not_abort_on_unbounded_length_prefix() {
+    const CHILD: &str = "RGB_REIFIER_PREALLOC_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        // A one-entry type system holding a list of u16 whose Sizing.max forces a u64 length
+        // prefix, decoded from a prefix of 2^52 elements and no body.
+        let elem: strict_types::Ty<strict_types::SemId> = strict_types::Ty::U16;
+        let elem_id = elem.sem_id_unnamed();
+        let list = strict_types::Ty::List(elem_id, strict_types::encoding::Sizing::new(0, u64::MAX));
+        let list_id = list.sem_id_unnamed();
+        let mut types = std::collections::BTreeMap::new();
+        types.insert(elem_id, elem);
+        types.insert(list_id, list);
+        let sys =
+            strict_types::TypeSystem::from(amplify::confinement::MediumOrdMap::from_checked(types));
+        let len: u64 = 1 << 52;
+        let _ = sys.strict_deserialize_type(list_id, &len.to_le_bytes());
+        return;
+    }
+
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "reifier_does_not_abort_on_unbounded_length_prefix"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "decoding a value whose schema type carries an unbounded length prefix aborted the \
+         process: {child:?}"
+    );
+}
