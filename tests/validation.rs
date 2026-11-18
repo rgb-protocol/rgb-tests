@@ -6828,3 +6828,117 @@ fn validate_consignment_spv_proof_64_byte_tx() {
         Err(err) => panic!("unexpected validation error: {err:?}"),
     }
 }
+
+
+// verify_many_seals closes a seal on a bare previous_output match, never rejecting a coinbase.
+// The null outpoint is every coinbase's input, so a seal on it is closed by any coinbase and one
+// allocation can be spent in many consignments: a double-spend accepted under every shipped schema.
+#[test]
+fn validate_consignment_coinbase_closes_seal() {
+    let base_consignment = get_consignment_from_json("consignment_B");
+    let asset_schema_rules = AssetSchema::from(base_consignment.schema_id()).schema_rules();
+    let validation_config = ValidationConfig {
+        chain_net: ChainNet::BitcoinRegtest,
+        ..Default::default()
+    };
+
+    let mut bundles = base_consignment.bundles.clone().release();
+
+    // Find a terminal transition (its output is spent by nobody) that spends exactly one input,
+    // produced by another known transition. Terminal so that turning its witness into a coinbase
+    // breaks no downstream bundle.
+    let producers = bundles
+        .iter()
+        .flat_map(|wb| wb.bundle.known_transitions.iter().map(|kt| kt.opid))
+        .collect::<HashSet<_>>();
+    let spent_ops = bundles
+        .iter()
+        .flat_map(|wb| wb.bundle.known_transitions.iter())
+        .flat_map(|kt| kt.transition.inputs.iter().map(|i| i.op))
+        .collect::<HashSet<_>>();
+    let (spender_idx, input) = bundles
+        .iter()
+        .enumerate()
+        .find_map(|(i, wb)| {
+            wb.bundle.known_transitions.iter().find_map(|kt| {
+                let inputs = &kt.transition.inputs;
+                (inputs.len() == 1
+                    && !spent_ops.contains(&kt.opid)
+                    && producers.contains(&inputs.first().unwrap().op))
+                .then(|| (i, *inputs.first().unwrap()))
+            })
+        })
+        .expect("a terminal single-input transition spending a known producer");
+
+    // Repoint only that producer output at the null outpoint (changes the producer's opid).
+    let null_seal = GraphSeal::with_blinding([0u8; 32], u32::MAX, 0);
+    let producer_idx = bundles
+        .iter()
+        .position(|wb| wb.bundle.known_transitions.iter().any(|kt| kt.opid == input.op))
+        .unwrap();
+    let producer_wb = &mut bundles[producer_idx];
+    let mut transitions = producer_wb.bundle.known_transitions.clone();
+    let kt = transitions.iter_mut().find(|kt| kt.opid == input.op).unwrap();
+    let old_producer_id = kt.opid;
+    let typed = kt.transition.assignments.remove(&input.ty).unwrap().unwrap();
+    let reassigned = typed
+        .as_fungible()
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let seal = if i as u16 == input.no {
+                BuilderSeal::Revealed(null_seal)
+            } else {
+                a.seal
+            };
+            rgb::Assign::with(seal, a.state.clone())
+        })
+        .collect::<Vec<_>>();
+    kt.transition
+        .assignments
+        .insert(
+            input.ty,
+            TypedAssigns::Fungible(AssignVec::with(NonEmptyVec::from_checked(reassigned))),
+        )
+        .unwrap();
+    let new_producer_id = kt.transition.id();
+    kt.opid = new_producer_id;
+    producer_wb.bundle.known_transitions = transitions;
+    producer_wb.bundle.input_map = NonEmptyOrdMap::from_iter_checked(
+        producer_wb.bundle.input_map.iter().map(|(o, id)| {
+            (*o, if *id == old_producer_id { new_producer_id } else { *id })
+        }),
+    );
+    let old_producer_txid = producer_wb.witness_id();
+    update_anchor(producer_wb, None);
+    let new_producer_txid = producer_wb.witness_id();
+
+    update_transition_children(
+        &mut bundles,
+        map![old_producer_id => new_producer_id],
+        map![old_producer_txid => new_producer_txid],
+        None,
+    );
+
+    // Close that spend with a coinbase: a single input on the null outpoint.
+    let spender_wb = &mut bundles[spender_idx];
+    let mut coinbase = spender_wb.tx.clone();
+    coinbase.input.truncate(1);
+    coinbase.input[0].previous_output = bitcoin::OutPoint::null();
+    spender_wb.tx = coinbase;
+    update_anchor(spender_wb, None);
+
+    let mut consignment = base_consignment.clone();
+    consignment.bundles = LargeVec::from_checked(bundles);
+
+    let resolver = OfflineResolver {
+        consignment: &consignment,
+    };
+    let res = consignment
+        .clone()
+        .validate(&asset_schema_rules, &resolver, &validation_config);
+    assert!(
+        res.is_err(),
+        "a coinbase witness must not close a seal on the null outpoint"
+    );
+}
