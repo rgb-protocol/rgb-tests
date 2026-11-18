@@ -6942,3 +6942,90 @@ fn validate_consignment_coinbase_closes_seal() {
         "a coinbase witness must not close a seal on the null outpoint"
     );
 }
+
+/// A caller that drives phase 1 itself and resumes past a bundle error must not
+/// get a valid result: the failure has to be remembered. Today `finish` forgets
+/// it and reports the consignment valid, so this fails until phase 1 latches the
+/// first error.
+#[test]
+fn phase_1_does_not_forget_a_failed_bundle() {
+    let base_consignment = get_consignment_from_json("consignment_B");
+    let asset_schema_rules = AssetSchema::from(base_consignment.schema_id()).schema_rules();
+    let validation_config = ValidationConfig {
+        chain_net: ChainNet::BitcoinRegtest,
+        ..Default::default()
+    };
+
+    let mut bundles = base_consignment.bundles.clone().release();
+
+    // Forge one terminal single-transition bundle's stored opid so it no longer
+    // matches transition.id(). Terminal so nothing downstream refers to it; the
+    // anchor is rebuilt over the new bundle_id so the bundle fails at the id
+    // check, not earlier at the commitment.
+    let spent_ops = bundles
+        .iter()
+        .flat_map(|wb| wb.bundle.known_transitions.iter())
+        .flat_map(|kt| kt.transition.inputs.iter().map(|i| i.op))
+        .collect::<HashSet<_>>();
+    let idx = bundles
+        .iter()
+        .position(|wb| {
+            wb.bundle.known_transitions.len() == 1
+                && wb
+                    .bundle
+                    .known_transitions
+                    .iter()
+                    .all(|kt| !spent_ops.contains(&kt.opid))
+        })
+        .expect("a terminal single-transition bundle");
+    let forged = OpId::from([0xabu8; 32]);
+    let wb = &mut bundles[idx];
+    let mut transitions = wb.bundle.known_transitions.clone();
+    let kt = transitions.iter_mut().next().unwrap();
+    let real_opid = kt.opid;
+    kt.opid = forged;
+    wb.bundle.known_transitions = transitions;
+    wb.bundle.input_map = NonEmptyOrdMap::from_iter_checked(
+        wb.bundle
+            .input_map
+            .iter()
+            .map(|(o, id)| (*o, if *id == real_opid { forged } else { *id })),
+    );
+    update_anchor(wb, None);
+
+    let mut consignment = base_consignment.clone();
+    consignment.bundles = LargeVec::from_checked(bundles);
+    let resolver = OfflineResolver {
+        consignment: &consignment,
+    };
+
+    // The one-shot API rejects the forged bundle.
+    assert!(consignment
+        .clone()
+        .validate(&asset_schema_rules, &resolver, &validation_config)
+        .is_err());
+
+    // Driving phase 1 one bundle at a time and resuming past the failing bundle
+    // must not conclude the consignment valid.
+    let context = (asset_schema_rules.schema(), consignment.contract_id());
+    let mut validator = Validator::<FilteredContractState<UnfilteredContractState>, _>::start(
+        &consignment,
+        &asset_schema_rules,
+        context,
+        &validation_config,
+    )
+    .unwrap();
+    while let Ok(Some(_)) = validator.next_bundle() {}
+    let concluded = match validator.finish() {
+        Ok(mut pending) => {
+            pending.resolve_all(&resolver).unwrap();
+            Some(pending.finalize().validity())
+        }
+        Err(_) => None,
+    };
+    assert_ne!(
+        concluded,
+        Some(Validity::Valid),
+        "a resumed walk must not forget a failed bundle"
+    );
+}
