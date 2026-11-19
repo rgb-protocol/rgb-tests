@@ -307,6 +307,26 @@ pub fn mine_txs(txs: &[Tx]) {
     miner.resume_mining();
 }
 
+/// Mine a block whose only transaction is the coinbase paying its reward to `address`, and
+/// return that coinbase transaction. Every coinbase has exactly one input, whose previous output
+/// is the null outpoint (all-zero txid, vout `0xFFFFFFFF`), so the returned transaction is a
+/// real, mined witness that spends the null outpoint.
+pub fn mine_empty_block_to(instance: u8, address: &str) -> Transaction {
+    let out = _bitcoin_cli_cmd(instance, vec!["generateblock", address, "[]"]);
+    let block_hash = serde_json::from_str::<serde_json::Value>(&out).unwrap()["hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let block = _bitcoin_cli_cmd(instance, vec!["getblock", &block_hash, "2"]);
+    let coinbase_hex = serde_json::from_str::<serde_json::Value>(&block).unwrap()["tx"][0]["hex"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    _wait_indexer_sync(instance);
+    let bytes = Vec::<u8>::from_hex(&coinbase_hex).unwrap();
+    bitcoin::consensus::deserialize(&bytes).unwrap()
+}
+
 fn _get_connection_tuple() -> Vec<(u8, String)> {
     let serive_base_name = _service_base_name();
     vec![
