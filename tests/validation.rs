@@ -4562,6 +4562,88 @@ fn gen_tapret_values(case: Case) -> (Value, Value) {
     )
 }
 
+/// A tapret right branch partner carries its two child hashes in consensus order (left <= right).
+/// Swapping them changes neither the partner hash nor the commitment, so the same anchor would have
+/// two encodings: a consignment carrying the swapped pair must be rejected when decoded, both from
+/// strict bytes and from JSON.
+#[test]
+fn validate_consignment_tapret_right_branch_swapped() {
+    let cons_path = format!("tests/fixtures/consignment_{}.json", Scenario::D);
+    let mut json_consignment: Value =
+        serde_json::from_reader(std::fs::File::open(cons_path).unwrap()).unwrap();
+    let wbundle_idx = 1;
+    let (partner_node, spk) = gen_tapret_values(Case::SuccessRightBranch);
+    *json_consignment
+        .pointer_mut(&format!("/bundles/{wbundle_idx}/tx/output/0/script_pubkey"))
+        .unwrap() = spk;
+    let partner_node_pointer =
+        format!("/bundles/{wbundle_idx}/anchor/dbcProof/pathProof/partnerNode");
+    *json_consignment.pointer_mut(&partner_node_pointer).unwrap() = partner_node.clone();
+    let canonical = transfer_from_json_value(&json_consignment);
+    let asset_schema_rules = AssetSchema::from(canonical.schema_id()).schema_rules();
+    let validation_config = ValidationConfig {
+        chain_net: ChainNet::BitcoinRegtest,
+        ..Default::default()
+    };
+    let resolver = OfflineResolver {
+        consignment: &canonical,
+    };
+    canonical
+        .clone()
+        .validate(&asset_schema_rules, &resolver, &validation_config)
+        .unwrap();
+
+    // Strict encoding: swap the two 32-byte hashes in the serialized consignment
+    let DbcProof::Tapret(tapret_proof) = &canonical.bundles[wbundle_idx].anchor.dbc_proof else {
+        panic!("expected a tapret proof");
+    };
+    let Some(TapretNodePartner::RightBranch(branch)) = tapret_proof.path_proof.partner_node()
+    else {
+        panic!("expected a right branch partner");
+    };
+    let left = branch.left_node_hash().to_byte_array();
+    let right = branch.right_node_hash().to_byte_array();
+    assert!(left < right);
+    let mut bytes = canonical
+        .to_strict_serialized::<{ usize::MAX }>()
+        .unwrap()
+        .release();
+    let positions = bytes
+        .windows(64)
+        .enumerate()
+        .filter(|(_, w)| w[..32] == left && w[32..] == right)
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    assert_eq!(positions.len(), 1);
+    bytes[positions[0]..positions[0] + 32].copy_from_slice(&right);
+    bytes[positions[0] + 32..positions[0] + 64].copy_from_slice(&left);
+    let ordering_err = "non-consensus ordering of hashes in TapretRightBranch";
+    let err = Transfer::from_strict_serialized::<{ usize::MAX }>(Confined::from_checked(bytes))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        strict_encoding::DeserializeError::Decode(
+            strict_encoding::DecodeError::DataIntegrityError(msg)
+        ) if msg == ordering_err
+    ));
+
+    // JSON: swap the two hashes in the partner node. The ordering error surfaces when decoding the
+    // node alone, while the consignment reports the generic error of the untagged DbcProof.
+    let branch_json = partner_node.get("rightBranch").unwrap();
+    let swapped_partner_node = json!({
+        "rightBranch": {
+            "leftNodeHash": branch_json["rightNodeHash"],
+            "rightNodeHash": branch_json["leftNodeHash"],
+        }
+    });
+    serde_json::from_value::<TapretNodePartner>(partner_node).unwrap();
+    let err =
+        serde_json::from_value::<TapretNodePartner>(swapped_partner_node.clone()).unwrap_err();
+    assert!(err.to_string().contains(ordering_err), "{err}");
+    *json_consignment.pointer_mut(&partner_node_pointer).unwrap() = swapped_partner_node;
+    serde_json::from_value::<UncheckedTransfer>(json_consignment).unwrap_err();
+}
+
 #[test]
 fn validate_consignment_strict_roundtrip() {
     for scenario in Scenario::iter() {
