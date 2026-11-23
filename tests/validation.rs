@@ -1318,7 +1318,9 @@ fn validate_consignment_null_seal_spent_fail() {
 #[test]
 fn validate_consignment_unspent_null_seal_success() {
     // Assigning state to the null outpoint only makes it unspendable: a history containing such an
-    // assignment, never spent, stays valid.
+    // assignment, never spent, stays valid. The assignment sits next to a sibling output that is
+    // spent further on, so the receiver's assets descend from the same transition: they must not be
+    // invalidated by state that someone else parked on the null outpoint.
     let mut consignment = get_consignment_from_json("consignment_B");
     let mut bundles = consignment.bundles.clone().release();
     let spent = bundles
@@ -1329,13 +1331,20 @@ fn validate_consignment_unspent_null_seal_success() {
         .iter()
         .flat_map(|wb| wb.bundle.known_transitions.iter())
         .find_map(|kt| {
-            kt.transition.assignments.iter().find_map(|(ty, assigns)| {
-                (0..assigns.as_fungible().len() as u16)
-                    .map(|no| Opout::new(kt.opid, *ty, no))
-                    .find(|opout| !spent.contains(opout))
-            })
+            let (spent_opouts, unspent_opouts): (Vec<_>, Vec<_>) = kt
+                .transition
+                .assignments
+                .iter()
+                .flat_map(|(ty, assigns)| {
+                    (0..assigns.as_fungible().len() as u16).map(|no| Opout::new(kt.opid, *ty, no))
+                })
+                .partition(|opout| spent.contains(opout));
+            unspent_opouts
+                .first()
+                .copied()
+                .filter(|_| !spent_opouts.is_empty())
         })
-        .expect("an unspent fungible assignment of a known transition");
+        .expect("an unspent fungible assignment with a spent sibling");
     assign_to_null_seal(&mut bundles, unspent);
     consignment.bundles = LargeVec::from_checked(bundles);
     let resolver = OfflineResolver {
