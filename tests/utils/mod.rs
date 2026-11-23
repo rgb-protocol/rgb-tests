@@ -204,8 +204,8 @@ pub use rgbstd::{
         Transfer, UncheckedTransfer,
     },
     contract::{
-        ContractBuilder, ContractData, ContractStateRead, DataAllocation, FilterExclude,
-        FungibleAllocation, IssuerWrapper, LinkableSchemaWrapper, TransitionBuilder,
+        BuilderError, ContractBuilder, ContractData, ContractStateRead, DataAllocation,
+        FilterExclude, FungibleAllocation, IssuerWrapper, LinkableSchemaWrapper, TransitionBuilder,
     },
     daggy::Walker,
     indexers::bitcoind_blocking::BitcoindClient,

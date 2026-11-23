@@ -6199,128 +6199,22 @@ fn spam_allocations_over_consensus_limit() {
     );
 }
 
-/// A seal placed on the null outpoint (the all-zero txid with vout `0xFFFFFFFF`, which every
-/// coinbase spends and which is never a spendable UTXO) is closed by *any* coinbase: the
-/// single-use-seal witness verifier only checks that some input of the witness spends the seal's
-/// outpoint, never that the witness is a coinbase. Since every block carries a distinct coinbase,
-/// such a seal closes more than once. Here the genesis assigns the whole supply to the null
-/// outpoint and the same receiver is paid it in full twice, under two different mined coinbases,
-/// so its stock ends up holding twice the issued (and maximum) supply from a single issuance.
+/// Sender-side guard against the coinbase / null-outpoint double-spend. A seal on the null outpoint
+/// (all-zero txid, vout `0xFFFFFFFF`) is not a UTXO and can never be closed (validation rejects
+/// spending it, see `tests/validation.rs::validate_consignment_null_seal_spent_fail`), so assigning
+/// state to it would lose that state. The contract/transition builder must reject it up front,
+/// before anything is signed.
 #[test]
-fn coinbase_closes_null_seal_twice() {
-    use rgb::bitcoin::key::TapTweak;
-    initialize();
-
-    let mut wlt_1 = BpTestWallet::with_descriptor(&DescriptorType::Wpkh);
-    let mut wlt_2 = BpTestWallet::with_descriptor(&DescriptorType::Tr);
-
-    let issued_supply = 600;
-
-    // genesis assigns the whole supply to the null outpoint, which every coinbase spends
+fn builder_rejects_null_seal() {
     let null_outpoint = Outpoint::from_str(&format!("{}:{}", "0".repeat(64), u32::MAX)).unwrap();
-    let asset_info = AssetInfo::default_nia(vec![issued_supply]);
-    let contract_id =
-        wlt_1.issue_with_info(asset_info, vec![Some(null_outpoint)], None, Some(777));
-    let asset_schema = wlt_1.asset_schema(contract_id);
+    let null_seal = get_builder_seal(null_outpoint, Some(777));
 
-    let contract = wlt_1.stock().contract_data(contract_id).unwrap();
-    let assignment_type = contract
-        .rules
-        .schema()
-        .assignment_types_for_state(asset_schema.default_state_type())[0];
-    let transition_type = contract
-        .rules
-        .schema()
-        .default_transition_for_assignment(assignment_type);
-
-    // the single genesis allocation that both transfers spend
-    let genesis_opout = Opout::new(OpId::from(*contract_id), *assignment_type, 0);
-
-    // the receiver's taproot internal key, used to build each coinbase's tapret commitment host
-    let (_, bp_internal_pk, _) = wlt_2.tap_address();
-    let internal_pk = internal_pk_to_untweakedpublickey(bp_internal_pk);
-    let secp = BitcoinSecp256k1::new();
-
-    // Spend the genesis allocation to the receiver, closing the null seal with a real, mined
-    // coinbase whose reward output carries the tapret commitment to the transition's bundle.
-    let deliver = || -> Transfer {
-        let state = asset_schema.allocated_state(issued_supply);
-        let receiver_seal = BuilderSeal::Revealed(GraphSeal::new_random_vout(0));
-        let transition = wlt_1
-            .stock()
-            .transition_builder_raw(contract_id, transition_type)
-            .unwrap()
-            .add_input(genesis_opout, state.clone())
-            .unwrap()
-            .add_owned_state_raw(*assignment_type, receiver_seal, state)
-            .unwrap()
-            .complete_transition()
-            .unwrap();
-        let opid = transition.id();
-        let bundle = TransitionBundle {
-            input_map: NonEmptyOrdMap::with_key_value(genesis_opout, opid),
-            known_transitions: NonEmptyVec::with(KnownTransition::new(opid, transition)),
-        };
-
-        // multi-protocol commitment to the bundle (independent of the DBC method)
-        let protocol_id = mpc::ProtocolId::from(contract_id);
-        let message = mpc::Message::from(bundle.bundle_id());
-        let dummy = Transaction {
-            version: Version::TWO,
-            lock_time: LockTime::ZERO,
-            input: vec![TxIn::default()],
-            output: vec![TxOut {
-                value: bitcoin::Amount::ZERO,
-                script_pubkey: ScriptBuf::new_op_return([]),
-            }],
-        };
-        let mut psbt = Psbt::from_unsigned_tx(dummy).unwrap();
-        let out = psbt.outputs.get_mut(0).unwrap();
-        out.set_opret_host();
-        out.set_mpc_message(protocol_id, message).unwrap();
-        let (commitment, proof) = out.mpc_commit().unwrap();
-        let mpc_proof = proof.to_merkle_proof(protocol_id).unwrap();
-
-        // the tapret commitment lives inside a P2TR output key: tweaking the receiver's internal
-        // key with it makes the coinbase reward output a valid tapret host for this bundle
-        let path_proof = rgbcore::dbc::tapret::TapretPathProof::root(0);
-        let script_commitment = TapretCommitment::with(commitment, 0).commit();
-        let merkle_root = TapNodeHash::from_script(&script_commitment, LeafVersion::TapScript);
-        let (output_key, _) = internal_pk.tap_tweak(&secp, Some(merkle_root));
-        let host_script = ScriptBuf::new_p2tr_tweaked(output_key);
-        let address = Address::from_script(&host_script, Network::Regtest).unwrap();
-
-        // mine a real block paying the reward to that address: its coinbase closes the null seal
-        let coinbase = mine_empty_block_to(INSTANCE_1, &address.to_string());
-        assert!(coinbase.is_coinbase());
-        assert_eq!(coinbase.output[0].script_pubkey, host_script);
-
-        let tapret_proof = TapretProof {
-            path_proof,
-            internal_pk,
-        };
-        let anchor = Anchor::new(mpc_proof, DbcProof::Tapret(tapret_proof));
-        let wbundle = WitnessBundle::with(coinbase, anchor, bundle);
-        Consignment::<true> {
-            transfer: true,
-            bundles: LargeVec::from_checked(vec![wbundle]),
-            genesis: wlt_1.stock().export_contract(contract_id).unwrap().genesis,
-            ..strict_dumb!()
-        }
-    };
-
-    // the same genesis allocation closes under two different coinbases, in two different blocks
-    let transfer_1 = deliver();
-    wlt_2.accept_transfer(transfer_1, None);
-    let transfer_2 = deliver();
-    wlt_2.accept_transfer(transfer_2, None);
-
-    // the receiver's stock now holds the full issued supply twice over, from a single issuance:
-    // the "a seal closes once" property has been violated
-    let total: u64 = wlt_2
-        .contract_data(contract_id)
-        .fungible("assetOwner", AllocationFilter::Stock.filter_for(&wlt_2))
-        .map(|fa| fa.unwrap().state.value())
-        .sum();
-    assert_eq!(total, 2 * issued_supply);
+    let asset_info = AssetInfo::default_nia(vec![600]);
+    let builder = ContractBuilder::with(
+        Identity::default(),
+        asset_info.schema_rules(),
+        ChainNet::BitcoinRegtest,
+    );
+    let res = builder.add_fungible_state("assetOwner", null_seal, 600u64);
+    assert!(matches!(res, Err(BuilderError::NullSeal)));
 }
