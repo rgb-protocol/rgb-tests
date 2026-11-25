@@ -6829,10 +6829,9 @@ fn validate_consignment_spv_proof_64_byte_tx() {
     }
 }
 
-
-// verify_many_seals closes a seal on a bare previous_output match, never rejecting a coinbase.
-// The null outpoint is every coinbase's input, so a seal on it is closed by any coinbase and one
-// allocation can be spent in many consignments: a double-spend accepted under every shipped schema.
+/// A seal on the null outpoint (all-zero txid, vout 0xFFFFFFFF) is not a UTXO: it is the previous
+/// output of every coinbase input, so any coinbase would close it and one allocation could be spent
+/// once per block. A history spending such a seal with a coinbase witness must be rejected.
 #[test]
 fn validate_consignment_coinbase_closes_seal() {
     let base_consignment = get_consignment_from_json("consignment_B");
@@ -6874,13 +6873,26 @@ fn validate_consignment_coinbase_closes_seal() {
     let null_seal = GraphSeal::with_blinding([0u8; 32], u32::MAX, 0);
     let producer_idx = bundles
         .iter()
-        .position(|wb| wb.bundle.known_transitions.iter().any(|kt| kt.opid == input.op))
+        .position(|wb| {
+            wb.bundle
+                .known_transitions
+                .iter()
+                .any(|kt| kt.opid == input.op)
+        })
         .unwrap();
     let producer_wb = &mut bundles[producer_idx];
     let mut transitions = producer_wb.bundle.known_transitions.clone();
-    let kt = transitions.iter_mut().find(|kt| kt.opid == input.op).unwrap();
+    let kt = transitions
+        .iter_mut()
+        .find(|kt| kt.opid == input.op)
+        .unwrap();
     let old_producer_id = kt.opid;
-    let typed = kt.transition.assignments.remove(&input.ty).unwrap().unwrap();
+    let typed = kt
+        .transition
+        .assignments
+        .remove(&input.ty)
+        .unwrap()
+        .unwrap();
     let reassigned = typed
         .as_fungible()
         .iter()
@@ -6891,7 +6903,7 @@ fn validate_consignment_coinbase_closes_seal() {
             } else {
                 a.seal
             };
-            rgb::Assign::with(seal, a.state.clone())
+            rgb::Assign::with(seal, a.state)
         })
         .collect::<Vec<_>>();
     kt.transition
@@ -6904,11 +6916,17 @@ fn validate_consignment_coinbase_closes_seal() {
     let new_producer_id = kt.transition.id();
     kt.opid = new_producer_id;
     producer_wb.bundle.known_transitions = transitions;
-    producer_wb.bundle.input_map = NonEmptyOrdMap::from_iter_checked(
-        producer_wb.bundle.input_map.iter().map(|(o, id)| {
-            (*o, if *id == old_producer_id { new_producer_id } else { *id })
-        }),
-    );
+    producer_wb.bundle.input_map =
+        NonEmptyOrdMap::from_iter_checked(producer_wb.bundle.input_map.iter().map(|(o, id)| {
+            (
+                *o,
+                if *id == old_producer_id {
+                    new_producer_id
+                } else {
+                    *id
+                },
+            )
+        }));
     let old_producer_txid = producer_wb.witness_id();
     update_anchor(producer_wb, None);
     let new_producer_txid = producer_wb.witness_id();
@@ -6943,12 +6961,11 @@ fn validate_consignment_coinbase_closes_seal() {
     );
 }
 
-/// A caller that drives phase 1 itself and resumes past a bundle error must not
-/// get a valid result: the failure has to be remembered. Today `finish` forgets
-/// it and reports the consignment valid, so this fails until phase 1 latches the
-/// first error.
+/// The incremental phase 1 API (`start`, `next_bundle`, `finish`) must remember the first bundle
+/// that failed: a caller resuming the walk with `finish` after a `next_bundle` error gets that same
+/// error back, not a validation that can conclude the consignment valid.
 #[test]
-fn phase_1_does_not_forget_a_failed_bundle() {
+fn validate_consignment_resume_after_failed_bundle() {
     let base_consignment = get_consignment_from_json("consignment_B");
     let asset_schema_rules = AssetSchema::from(base_consignment.schema_id()).schema_rules();
     let validation_config = ValidationConfig {
@@ -6958,10 +6975,9 @@ fn phase_1_does_not_forget_a_failed_bundle() {
 
     let mut bundles = base_consignment.bundles.clone().release();
 
-    // Forge one terminal single-transition bundle's stored opid so it no longer
-    // matches transition.id(). Terminal so nothing downstream refers to it; the
-    // anchor is rebuilt over the new bundle_id so the bundle fails at the id
-    // check, not earlier at the commitment.
+    // Forge the stored opid of a terminal single-transition bundle so it no longer matches
+    // transition.id(). Terminal so nothing downstream refers to it; the anchor is rebuilt over the
+    // new bundle_id so the bundle fails at the id check, not earlier at the commitment.
     let spent_ops = bundles
         .iter()
         .flat_map(|wb| wb.bundle.known_transitions.iter())
@@ -7000,13 +7016,13 @@ fn phase_1_does_not_forget_a_failed_bundle() {
     };
 
     // The one-shot API rejects the forged bundle.
-    assert!(consignment
+    let expected = consignment
         .clone()
         .validate(&asset_schema_rules, &resolver, &validation_config)
-        .is_err());
+        .unwrap_err();
 
-    // Driving phase 1 one bundle at a time and resuming past the failing bundle
-    // must not conclude the consignment valid.
+    // Driving phase 1 one bundle at a time fails at the forged bundle, and resuming the walk past
+    // it returns the same error.
     let context = (asset_schema_rules.schema(), consignment.contract_id());
     let mut validator = Validator::<FilteredContractState<UnfilteredContractState>, _>::start(
         &consignment,
@@ -7015,68 +7031,64 @@ fn phase_1_does_not_forget_a_failed_bundle() {
         &validation_config,
     )
     .unwrap();
-    while let Ok(Some(_)) = validator.next_bundle() {}
-    let concluded = match validator.finish() {
-        Ok(mut pending) => {
-            pending.resolve_all(&resolver).unwrap();
-            Some(pending.finalize().validity())
+    let err = loop {
+        match validator.next_bundle() {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("phase 1 ended without failing at the forged bundle"),
+            Err(err) => break err,
         }
-        Err(_) => None,
     };
-    assert_ne!(
-        concluded,
-        Some(Validity::Valid),
-        "a resumed walk must not forget a failed bundle"
-    );
+    assert_eq!(err, expected);
+    assert_eq!(validator.finish().err(), Some(expected));
 }
 
-/// The strict-types value reifier reserves a vector straight from a decoded length prefix
-/// (strict_read_list calls Vec::with_capacity(len) before reading any element). A schema type
-/// whose Sizing.max forces a u64 prefix makes that reservation hundreds of petabytes and the
-/// allocator aborts the process, which no caller can catch. The decode runs in a child so the
-/// abort cannot take the suite down; it aborts today, so this fails until the reifier bounds
-/// the reservation.
+/// The strict-types value reifier must not reserve memory straight from a decoded length prefix:
+/// for a schema type whose `Sizing.max` selects a u64 prefix, a huge prefix would make the
+/// allocator abort the process, which no caller can catch. The decode runs in a child process so
+/// an abort cannot take the test suite down.
 #[test]
-fn reifier_does_not_abort_on_unbounded_length_prefix() {
-    const CHILD: &str = "RGB_REIFIER_PREALLOC_CHILD";
+fn reifier_length_prefix_alloc_bomb() {
+    const CHILD: &str = "RGB_REIFIER_ALLOC_BOMB_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        // A one-entry type system holding a list of u16 whose Sizing.max forces a u64 length
-        // prefix, decoded from a prefix of 2^52 elements and no body.
-        let elem: strict_types::Ty<strict_types::SemId> = strict_types::Ty::U16;
+        // A type system holding a list of u16 whose Sizing.max selects a u64 length prefix,
+        // decoded from a prefix of 2^52 elements and no body
+        let elem: Ty<SemId> = Ty::U16;
         let elem_id = elem.sem_id_unnamed();
-        let list = strict_types::Ty::List(elem_id, strict_types::encoding::Sizing::new(0, u64::MAX));
+        let list = Ty::List(elem_id, strict_encoding::Sizing::new(0, u64::MAX));
         let list_id = list.sem_id_unnamed();
-        let mut types = std::collections::BTreeMap::new();
-        types.insert(elem_id, elem);
-        types.insert(list_id, list);
-        let sys =
-            strict_types::TypeSystem::from(amplify::confinement::MediumOrdMap::from_checked(types));
+        let types = BTreeMap::from([(elem_id, elem), (list_id, list)]);
+        let sys = TypeSystem::from(confinement::MediumOrdMap::from_checked(types));
         let len: u64 = 1 << 52;
-        let _ = sys.strict_deserialize_type(list_id, &len.to_le_bytes());
+        let res = sys.strict_deserialize_type(list_id, &len.to_le_bytes());
+        assert!(matches!(
+            res,
+            Err(strict_types::decode::Error::Decode(
+                strict_encoding::DecodeError::Io(_)
+            ))
+        ));
         return;
     }
 
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "reifier_does_not_abort_on_unbounded_length_prefix"])
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "reifier_length_prefix_alloc_bomb"])
         .env(CHILD, "1")
         .output()
         .unwrap();
     assert!(
-        child.status.success(),
-        "decoding a value whose schema type carries an unbounded length prefix aborted the \
-         process: {child:?}"
+        child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+        "the child did not run the test, or decoding a value with a huge length prefix failed \
+         or aborted it: {child:?}"
     );
 }
 
-/// Phase 1 rebuilds the VM context with genesis.contract_id() for every operation and
-/// recomputes bundle.bundle_id() for every known transition, though the validator already
-/// holds both. A single bundle of K transfers over a K-output genesis therefore costs O(K^2)
-/// before any resolver is consulted. The doubling ratio must stay near 2x (linear); it is
-/// near 4x today, so this fails until the cached ids are threaded through. Ignored by default
-/// because it is a timing measurement.
+/// Phase 1 must not recompute per operation what the validator already holds, like the contract
+/// id (a hash of the whole genesis) or the bundle id (a hash of the whole input map): a single
+/// bundle of K transfers over a K-output genesis would then cost O(K^2) before any resolver is
+/// consulted. Doubling K must roughly double the time of phase 1. Ignored by default because it is
+/// a timing measurement, which is only meaningful with `--release`.
 #[test]
-#[ignore = "perf: phase 1 is quadratic in the transition count until the cached ids are reused"]
-fn phase_1_is_linear_in_transition_count() {
+#[ignore = "timing measurement, run with --release"]
+fn validate_consignment_phase_1_linear() {
     let schema = Schema {
         ffv: zero!(),
         name: tn!("FanoutAsset"),
@@ -7130,7 +7142,9 @@ fn phase_1_is_linear_in_transition_count() {
                 outpoint.vout,
                 i as u64,
             ));
-            builder = builder.add_fungible_state_raw(OS_ASSET, seal, 1u64).unwrap();
+            builder = builder
+                .add_fungible_state_raw(OS_ASSET, seal, 1u64)
+                .unwrap();
         }
         let contract = builder.issue_contract_raw(42).unwrap().into_consignment();
         let contract_id = contract.contract_id();
@@ -7188,7 +7202,11 @@ fn phase_1_is_linear_in_transition_count() {
             .set_mpc_message(protocol_id, mpc::Message::from(bundle.bundle_id()))
             .unwrap();
         let (commitment, proof) = psbt.outputs.get_mut(0).unwrap().mpc_commit().unwrap();
-        psbt.outputs.get_mut(0).unwrap().opret_commit(commitment).unwrap();
+        psbt.outputs
+            .get_mut(0)
+            .unwrap()
+            .opret_commit(commitment)
+            .unwrap();
         psbt.set_opret_commitment(0);
         let tx = psbt.extract_tx().unwrap();
         let anchor = Anchor::new(
@@ -7204,7 +7222,7 @@ fn phase_1_is_linear_in_transition_count() {
         };
 
         let context = (rules.schema(), consignment.contract_id());
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         Validator::<FilteredContractState<UnfilteredContractState>, _>::validate_deterministic(
             &consignment,
             &rules,
