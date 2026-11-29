@@ -7459,8 +7459,11 @@ fn validate_consignment_string_length_prefix_alloc_bomb() {
 /// Phase 1 must not recompute per operation what the validator already holds, like the contract
 /// id (a hash of the whole genesis) or the bundle id (a hash of the whole input map): a single
 /// bundle of K transfers over a K-output genesis would then cost O(K^2) before any resolver is
-/// consulted. Doubling K must roughly double the time of phase 1. Ignored by default because it is
-/// a timing measurement, which is only meaningful with `--release`.
+/// consulted. Doubling K must roughly double the time of phase 1. Nor must it redo per transition
+/// what depends on the bundle alone, like copying and hashing the witness transaction to verify the
+/// anchor: padding the witness transaction to 2 MB must leave the time of phase 1 about the same.
+/// Ignored by default because it is a timing measurement, which is only meaningful with
+/// `--release`.
 #[test]
 #[ignore = "timing measurement, run with --release"]
 fn validate_consignment_phase_1_linear() {
@@ -7505,7 +7508,7 @@ fn validate_consignment_phase_1_linear() {
         ..Default::default()
     };
 
-    let phase_1 = |k: u16| -> f64 {
+    let phase_1 = |k: u16, witness_padding: usize| -> f64 {
         let outpoint = Outpoint::from_str(
             "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc:0",
         )
@@ -7559,10 +7562,16 @@ fn validate_consignment_phase_1_linear() {
                 sequence: Sequence(0),
                 witness: Witness::new(),
             }],
-            output: vec![TxOut {
-                value: bitcoin::Amount::ZERO,
-                script_pubkey: ScriptBuf::new_op_return([]),
-            }],
+            output: vec![
+                TxOut {
+                    value: bitcoin::Amount::ZERO,
+                    script_pubkey: ScriptBuf::new_op_return([]),
+                },
+                TxOut {
+                    value: bitcoin::Amount::ZERO,
+                    script_pubkey: ScriptBuf::from_bytes(vec![0x51; witness_padding]),
+                },
+            ],
         })
         .unwrap();
         psbt.inputs.get_mut(0).unwrap().witness_utxo = Some(TxOut {
@@ -7608,13 +7617,21 @@ fn validate_consignment_phase_1_linear() {
         start.elapsed().as_secs_f64()
     };
 
-    let t0 = phase_1(500);
-    let t1 = phase_1(1000);
-    let t2 = phase_1(2000);
+    let t0 = phase_1(500, 0);
+    let t1 = phase_1(1000, 0);
+    let t2 = phase_1(2000, 0);
     let ratio = t2 / t1;
     println!("K=500 {t0:.2}s  K=1000 {t1:.2}s  K=2000 {t2:.2}s  doubling {ratio:.2}x");
     assert!(
         ratio < 2.6,
         "phase 1 scales super-linearly in the transition count ({ratio:.2}x per doubling)"
+    );
+
+    let padded = phase_1(2000, 2_000_000);
+    let ratio = padded / t2;
+    println!("K=2000 with a 2 MB witness transaction {padded:.2}s  {ratio:.2}x");
+    assert!(
+        ratio < 3.0,
+        "phase 1 handles the witness transaction once per transition ({ratio:.2}x with 2 MB)"
     );
 }
