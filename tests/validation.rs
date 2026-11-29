@@ -6922,24 +6922,25 @@ fn normal_consignment_armoring() {
     assert_eq!(Transfer::load(&container[..]).unwrap(), consignment);
 }
 
+/// Caps the address space of the current process to model a memory-limited reader.
+#[cfg(unix)]
+fn cap_address_space(cap_mib: u64) {
+    unsafe {
+        let mut lim = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        libc::getrlimit(libc::RLIMIT_AS, &mut lim);
+        let cap = cap_mib << 20;
+        lim.rlim_cur = cap.min(lim.rlim_max);
+        libc::setrlimit(libc::RLIMIT_AS, &lim);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn bundles_size_alloc_bomb() {
     const F1_CHILD_ENV: &str = "RGB_TESTS_F1_CONSIGNMENT_BOMB";
-
-    /// Caps the address space of the current process to model a memory-limited reader.
-    fn cap_address_space(cap_mib: u64) {
-        unsafe {
-            let mut lim = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            libc::getrlimit(libc::RLIMIT_AS, &mut lim);
-            let cap = cap_mib << 20;
-            lim.rlim_cur = cap.min(lim.rlim_max);
-            libc::setrlimit(libc::RLIMIT_AS, &lim);
-        }
-    }
 
     /// Takes a valid consignment and inflates its `bundles` length prefix to 0xFFFF_FFFF.
     fn forged_consignment_bytes() -> Vec<u8> {
@@ -7348,6 +7349,109 @@ fn reifier_length_prefix_alloc_bomb() {
         child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
         "the child did not run the test, or decoding a value with a huge length prefix failed \
          or aborted it: {child:?}"
+    );
+}
+
+/// A string whose strict encoding carries a u32 length prefix
+#[derive(Clone, Eq, PartialEq, Debug, StrictType, StrictEncode, StrictDumb)]
+#[strict_type(lib = "RGBTestAllocBomb")]
+struct AllocBombString(
+    strict_encoding::RString<
+        strict_encoding::stl::AlphaLodash,
+        strict_encoding::stl::AlphaNumLodash,
+        1,
+        { u32::MAX as usize },
+    >,
+);
+
+/// The strict-encoding reader must not allocate a buffer straight from a decoded length prefix:
+/// validating a global state value whose type is a string with a u32 length prefix would otherwise
+/// allocate up to 4 GiB before reading any byte. Such a type comes from whoever authored the
+/// schema, like a schema definition a wallet imports. Validation runs in a child process whose
+/// address space is capped at 2 GiB, so that the allocation aborts it even where the OS would
+/// lazily grant it.
+#[cfg(unix)]
+#[test]
+fn validate_consignment_string_length_prefix_alloc_bomb() {
+    const CHILD: &str = "RGB_STRING_ALLOC_BOMB_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "validate_consignment_string_length_prefix_alloc_bomb",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "the child did not run the test, or validating a value with a huge length prefix \
+             failed or aborted it: {child:?}"
+        );
+        return;
+    }
+
+    // The NIA schema with its spec global redeclared as the string type
+    let lib = LibBuilder::with(
+        libname!("RGBTestAllocBomb"),
+        [std_stl().to_dependency_types()],
+    )
+    .transpile::<AllocBombString>()
+    .compile_symbols()
+    .unwrap()
+    .compile()
+    .unwrap();
+    let sys = SystemBuilder::new()
+        .import(std_stl())
+        .unwrap()
+        .import(lib.clone())
+        .unwrap()
+        .finalize()
+        .unwrap();
+    let sem_id = *sys.resolve("RGBTestAllocBomb.AllocBombString").unwrap();
+    let mut schema = AssetSchema::Nia.schema().clone();
+    let mut globals = schema.global_types.release();
+    globals
+        .get_mut(&GS_NOMINAL)
+        .unwrap()
+        .global_state_schema
+        .sem_id = sem_id;
+    schema.global_types = TinyOrdMap::from_checked(globals);
+    let def = AssetSchema::Nia.schema_definition();
+    let mut libs = def.libs.release();
+    libs.insert(lib.id(), lib);
+    let rules = SchemaDefinition::new(schema, TypeLibs::from_checked(libs), def.scripts)
+        .verify()
+        .unwrap();
+
+    // A consignment whose only global is a spec made of a u32::MAX length prefix and nothing else
+    let file = std::fs::File::open("tests/fixtures/consignment_A.json").unwrap();
+    let mut json: Value = serde_json::from_reader(file).unwrap();
+    json["genesis"]["schemaId"] = json!(rules.schema_id().to_string());
+    json["genesis"]["globals"] = json!({ GS_NOMINAL.to_inner().to_string(): ["ffffffff"] });
+    let consignment = serde_json::from_value::<UncheckedTransfer>(json)
+        .unwrap()
+        .into_checked()
+        .unwrap();
+    let resolver = OfflineResolver {
+        consignment: &consignment,
+    };
+    let validation_config = ValidationConfig {
+        chain_net: ChainNet::BitcoinRegtest,
+        ..Default::default()
+    };
+    cap_address_space(2048); // 2 GiB
+    let err = consignment
+        .clone()
+        .validate(&rules, &resolver, &validation_config)
+        .unwrap_err();
+    assert_eq!(
+        err,
+        ValidationError::InvalidConsignment(Failure::SchemaInvalidGlobalValue(
+            consignment.genesis.id(),
+            GS_NOMINAL,
+            sem_id
+        ))
     );
 }
 
