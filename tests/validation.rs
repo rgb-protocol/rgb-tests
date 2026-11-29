@@ -4790,12 +4790,16 @@ fn phase_1_hands_out_witnesses_as_it_walks() {
 
     // witnesses arrive during the walk, not at the end of it
     let mut stepped = Vec::new();
-    while let Some(task) = validator.next_bundle().unwrap() {
+    loop {
+        let (next, task) = validator.next_bundle().unwrap();
+        validator = next;
+        let Some(task) = task else { break };
         stepped.push(task);
     }
     assert!(!stepped.is_empty());
     // calling it again once exhausted is harmless
-    assert!(validator.next_bundle().unwrap().is_none());
+    let (validator, task) = validator.next_bundle().unwrap();
+    assert!(task.is_none());
 
     let mut pending = validator.finish().unwrap();
 
@@ -4847,7 +4851,10 @@ fn stepping_matches_running_phase_1_in_one_go() {
     )
     .unwrap();
     let mut stepped_txids = Vec::new();
-    while let Some(task) = stepped.next_bundle().unwrap() {
+    loop {
+        let (next, task) = stepped.next_bundle().unwrap();
+        stepped = next;
+        let Some(task) = task else { break };
         stepped_txids.push(task.txid);
     }
     let mut stepped = stepped.finish().unwrap();
@@ -7133,9 +7140,10 @@ fn validate_consignment_spv_proof_64_byte_tx() {
     }
 }
 
-/// The incremental phase 1 API (`start`, `next_bundle`, `finish`) must remember the first bundle
-/// that failed: a caller resuming the walk with `finish` after a `next_bundle` error gets that same
-/// error back, not a validation that can conclude the consignment valid.
+/// The incremental phase 1 API (`start`, `next_bundle`, `finish`) must stop at the first bundle
+/// that fails, with the error of the one-shot API. A caller can't resume the walk with `finish`
+/// after a `next_bundle` error, which could conclude the consignment valid: `next_bundle` consumes
+/// the validator and hands it back only for a valid bundle.
 #[test]
 fn validate_consignment_resume_after_failed_bundle() {
     let base_consignment = get_consignment_from_json("consignment_B");
@@ -7193,8 +7201,8 @@ fn validate_consignment_resume_after_failed_bundle() {
         .validate(&asset_schema_rules, &resolver, &validation_config)
         .unwrap_err();
 
-    // Driving phase 1 one bundle at a time fails at the forged bundle, and resuming the walk past
-    // it returns the same error.
+    // Driving phase 1 one bundle at a time fails at the forged bundle with the same error, and no
+    // validator is left to resume the walk with.
     let context = (asset_schema_rules.schema(), consignment.contract_id());
     let mut validator = Validator::<FilteredContractState<UnfilteredContractState>, _>::start(
         &consignment,
@@ -7205,13 +7213,12 @@ fn validate_consignment_resume_after_failed_bundle() {
     .unwrap();
     let err = loop {
         match validator.next_bundle() {
-            Ok(Some(_)) => {}
-            Ok(None) => panic!("phase 1 ended without failing at the forged bundle"),
+            Ok((next, Some(_))) => validator = next,
+            Ok((_, None)) => panic!("phase 1 ended without failing at the forged bundle"),
             Err(err) => break err,
         }
     };
     assert_eq!(err, expected);
-    assert_eq!(validator.finish().err(), Some(expected));
 }
 
 /// The strict-types value reifier must not reserve memory straight from a decoded length prefix:
