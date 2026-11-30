@@ -5044,6 +5044,13 @@ fn resolve_witness_rejects_an_unknown_witness() {
 
 /// An archived witness fails when it is reported, not at finalization, so the
 /// caller can stop instead of resolving the rest first.
+///
+/// The rejection must also leave the witness unresolved. Were the ordering
+/// recorded before the rejection, a caller that ignored the error and carried
+/// on would reach `finalize` with the walk looking complete and get a `Valid`
+/// status for an invalid consignment (its archived witness sitting in
+/// `tx_ord_map`). Instead the witness stays outstanding, so no status can be
+/// produced for it.
 #[test]
 fn resolve_witness_rejects_an_archived_witness() {
     let scenario = Scenario::A;
@@ -5078,6 +5085,29 @@ fn resolve_witness_rejects_an_archived_witness() {
         res,
         ValidationError::InvalidConsignment(Failure::SealNoPubWitness(_, txid)) if txid == task.txid
     ));
+
+    // The rejection leaves the witness unresolved. A caller that ignored the
+    // error cannot finalize to a (necessarily valid) status: the witness is
+    // still outstanding, so `finalize` would panic rather than accept it.
+    assert!(
+        !pending.is_resolved(),
+        "an archived witness must not count as resolved"
+    );
+    assert!(
+        pending.unresolved_witnesses().any(|w| w.txid == task.txid),
+        "the archived witness must still be outstanding"
+    );
+
+    // Finalizing anyway panics: the protocol was not finished, so there is no
+    // status to hand back (and in particular no spurious `Valid`).
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pending.finalize()))
+        .expect_err("finalize must refuse a consignment with an outstanding archived witness");
+    // `assert!` with a plain literal message panics with a `&str` payload.
+    let msg = panic.downcast_ref::<&str>().copied().unwrap_or_default();
+    assert!(
+        msg.contains("still outstanding"),
+        "finalize must panic because witnesses are still outstanding, got: {msg:?}"
+    );
 }
 
 /// A caller can stop at the first witness with an unsafe height instead of
