@@ -1100,12 +1100,22 @@ fn schema_definition_rejects_zero_sized_items() {
         libs.insert(lib.id(), lib.clone());
         SchemaDefinition::new(schema, TypeLibs::from_checked(libs), def.scripts.clone()).verify()
     };
+    // The collection a newtype wraps
+    let wrapped = |name: &'static str| match sys.get(*sys.resolve(name).unwrap()) {
+        Some(Ty::Tuple(fields)) => fields[0],
+        ty => panic!("{name} is not a newtype: {ty:?}"),
+    };
+
     for name in [
         "RGBTestZeroSizedItems.UnitList",
         "RGBTestZeroSizedItems.EmptyPairSet",
         "RGBTestZeroSizedItems.UnitMap",
     ] {
-        assert!(verify(name).is_err(), "{name} accepted in a schema");
+        assert_eq!(
+            verify(name).unwrap_err(),
+            SchemaDefError::ZeroSizedItems(wrapped(name)),
+            "{name}"
+        );
     }
     verify("RGBTestZeroSizedItems.ByteKeyedUnits")
         .expect("a map whose keys take a byte each is backed by data");
