@@ -1030,6 +1030,87 @@ fn schema_definition_checks_script_reachability() {
         .expect("a library reachable from a validator must be kept");
 }
 
+/// A list of units
+#[derive(Clone, Eq, PartialEq, Debug, Default, StrictType, StrictEncode, StrictDumb)]
+#[strict_type(lib = "RGBTestZeroSizedItems")]
+struct UnitList(Confined<Vec<()>, 0, { u32::MAX as usize }>);
+
+/// A struct made of units only
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Debug, StrictType, StrictEncode, StrictDumb)]
+#[strict_type(lib = "RGBTestZeroSizedItems")]
+struct EmptyPair {
+    first: (),
+    second: (),
+}
+
+/// A set of structs made of units only
+#[derive(Clone, Eq, PartialEq, Debug, Default, StrictType, StrictEncode, StrictDumb)]
+#[strict_type(lib = "RGBTestZeroSizedItems")]
+struct EmptyPairSet(Confined<BTreeSet<EmptyPair>, 0, { u32::MAX as usize }>);
+
+/// A map from units to units
+#[derive(Clone, Eq, PartialEq, Debug, Default, StrictType, StrictEncode, StrictDumb)]
+#[strict_type(lib = "RGBTestZeroSizedItems")]
+struct UnitMap(Confined<BTreeMap<(), ()>, 0, { u32::MAX as usize }>);
+
+/// A map from bytes to units, whose entries take a byte each
+#[derive(Clone, Eq, PartialEq, Debug, Default, StrictType, StrictEncode, StrictDumb)]
+#[strict_type(lib = "RGBTestZeroSizedItems")]
+struct ByteKeyedUnits(Confined<BTreeMap<u8, ()>, 0, { u32::MAX as usize }>);
+
+/// A collection of items which take no bytes decodes a few bytes of length prefix into as many
+/// values as the prefix says, so validating a consignment could build billions of values and abort
+/// the process. The rules of a schema with such a type in its state must not be built, wherever the
+/// items sit in the type; a collection whose items take at least a byte stays accepted.
+#[test]
+fn schema_definition_rejects_zero_sized_items() {
+    let lib = LibBuilder::with(
+        libname!("RGBTestZeroSizedItems"),
+        [std_stl().to_dependency_types()],
+    )
+    .transpile::<UnitList>()
+    .transpile::<EmptyPairSet>()
+    .transpile::<UnitMap>()
+    .transpile::<ByteKeyedUnits>()
+    .compile_symbols()
+    .unwrap()
+    .compile()
+    .unwrap();
+    let sys = SystemBuilder::new()
+        .import(std_stl())
+        .unwrap()
+        .import(lib.clone())
+        .unwrap()
+        .finalize()
+        .unwrap();
+
+    // The NIA schema with its spec global redeclared as the given type
+    let def = AssetSchema::Nia.schema_definition();
+    let verify = |name: &'static str| {
+        let sem_id = *sys.resolve(name).unwrap();
+        let mut schema = def.schema.clone();
+        let mut globals = schema.global_types.release();
+        globals
+            .get_mut(&GS_NOMINAL)
+            .unwrap()
+            .global_state_schema
+            .sem_id = sem_id;
+        schema.global_types = TinyOrdMap::from_checked(globals);
+        let mut libs = def.libs.clone().release();
+        libs.insert(lib.id(), lib.clone());
+        SchemaDefinition::new(schema, TypeLibs::from_checked(libs), def.scripts.clone()).verify()
+    };
+    for name in [
+        "RGBTestZeroSizedItems.UnitList",
+        "RGBTestZeroSizedItems.EmptyPairSet",
+        "RGBTestZeroSizedItems.UnitMap",
+    ] {
+        assert!(verify(name).is_err(), "{name} accepted in a schema");
+    }
+    verify("RGBTestZeroSizedItems.ByteKeyedUnits")
+        .expect("a map whose keys take a byte each is backed by data");
+}
+
 /// The VM decodes one instruction at a time from wherever it stands, so the
 /// bytecode of a shipped script must decode from start to end, and every
 /// validator entrypoint and jump target must land on an instruction boundary.
