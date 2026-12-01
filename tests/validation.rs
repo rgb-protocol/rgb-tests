@@ -2002,11 +2002,11 @@ fn validate_consignment_commitments_fail() {
     transition_inputs.insert(fst_input);
     transition.inputs = NonEmptyOrdSet::from_checked(transition_inputs).into();
     replace_transition_in_bundle(witness_bundle, old_opid, transition.clone());
-    update_anchor(witness_bundle, None);
     let opid = transition.id();
     let mut input_map = witness_bundle.bundle.input_map.clone().release();
     input_map.insert(fst_input, transition.id());
     witness_bundle.bundle.input_map = NonEmptyOrdMap::from_checked(input_map);
+    update_anchor(witness_bundle, None);
     consignment.bundles = LargeVec::from_checked(bundles);
     let consignment_resolver = OfflineResolver {
         consignment: &consignment,
@@ -2043,11 +2043,11 @@ fn validate_consignment_commitments_fail() {
     transition_inputs.insert(fst_input);
     transition.inputs = NonEmptyOrdSet::from_checked(transition_inputs).into();
     replace_transition_in_bundle(witness_bundle, old_opid, transition.clone());
-    update_anchor(witness_bundle, None);
     let opid = transition.id();
     let mut input_map = witness_bundle.bundle.input_map.clone().release();
     input_map.insert(fst_input, transition.id());
     witness_bundle.bundle.input_map = NonEmptyOrdMap::from_checked(input_map);
+    update_anchor(witness_bundle, None);
     consignment.bundles = LargeVec::from_checked(bundles);
     let consignment_resolver = OfflineResolver {
         consignment: &consignment,
