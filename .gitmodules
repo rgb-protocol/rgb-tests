@@ -22,3 +22,6 @@
 [submodule "rgb-schemas"]
 	path = rgb-schemas
 	url = https://github.com/rgb-protocol/rgb-schemas
+[submodule "rgb-baid64"]
+	path = rgb-baid64
+	url = https://github.com/rgb-protocol/rgb-baid64
