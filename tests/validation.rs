@@ -7353,6 +7353,7 @@ fn reifier_length_prefix_alloc_bomb() {
 }
 
 /// A string whose strict encoding carries a u32 length prefix
+#[cfg(unix)]
 #[derive(Clone, Eq, PartialEq, Debug, StrictType, StrictEncode, StrictDumb)]
 #[strict_type(lib = "RGBTestAllocBomb")]
 struct AllocBombString(
