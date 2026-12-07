@@ -2393,6 +2393,8 @@ fn uncommitted_input_opout() {
             .unwrap()
             .opret_commit(commitment)
             .unwrap();
+        witness_psbt.output_mut(idx).unwrap().script =
+            ScriptPubkey::op_return(&commitment.to_byte_array());
         let witness: Tx = witness_psbt.to_unsigned_tx().into();
         witness_bundle.anchor.mpc_proof = proof.to_merkle_proof(protocol_id).unwrap();
         witness_bundle.tx = tx_bp_to_bitcoin(witness.clone());
