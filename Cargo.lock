@@ -2044,7 +2044,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d81f7335a3fa37124e24461d6164485760d4c056dd92a81a70c23fc28c2b63c8"
 dependencies = [
  "amplify",
- "log",
 ]
 
 [[package]]
@@ -2483,10 +2482,14 @@ name = "rgb-aluvm"
 version = "0.11.2-rc.2"
 dependencies = [
  "amplify",
- "baid64",
+ "amplify_apfloat",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
  "blake3",
  "half",
  "rgb-ascii-armor",
+ "rgb-baid64",
  "rgb-strict-encoding",
  "rgb-strict-types",
  "ripemd 0.2.0",
@@ -2500,13 +2503,15 @@ name = "rgb-api"
 version = "0.11.2-rc.2"
 dependencies = [
  "amplify",
- "baid64",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
  "bdk_wallet",
  "bp-wallet",
  "chrono",
  "getrandom 0.3.4",
  "indexmap 2.14.2",
- "nonasync",
+ "rgb-baid64",
  "rgb-ops",
  "rgb-psbt-utils",
  "rgb-strict-types",
@@ -2519,9 +2524,25 @@ name = "rgb-ascii-armor"
 version = "1.0.6"
 dependencies = [
  "amplify",
- "baid64",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
  "base85",
+ "rgb-baid64",
  "rgb-strict-encoding",
+ "sha2 0.11.0",
+]
+
+[[package]]
+name = "rgb-baid64"
+version = "1.0.0"
+dependencies = [
+ "amplify",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
+ "base64 0.22.1",
+ "mnemonic",
  "sha2 0.11.0",
 ]
 
@@ -2530,7 +2551,9 @@ name = "rgb-consensus"
 version = "0.11.2-rc.2"
 dependencies = [
  "amplify",
- "baid64",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
  "base85",
  "bitcoin",
  "chrono",
@@ -2541,6 +2564,7 @@ dependencies = [
  "rand 0.9.5",
  "rgb-aluvm",
  "rgb-ascii-armor",
+ "rgb-baid64",
  "rgb-strict-encoding",
  "rgb-strict-types",
  "ripemd 0.2.0",
@@ -2555,11 +2579,14 @@ name = "rgb-invoicing"
 version = "0.11.2-rc.2"
 dependencies = [
  "amplify",
- "baid64",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
  "fast32",
  "fluent-uri",
  "indexmap 2.14.2",
  "percent-encoding",
+ "rgb-baid64",
  "rgb-consensus",
  "rgb-strict-encoding",
  "rgb-strict-types",
@@ -2571,7 +2598,9 @@ name = "rgb-ops"
 version = "0.11.2-rc.2"
 dependencies = [
  "amplify",
- "baid64",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
  "bitcoincore-rpc",
  "chrono",
  "electrum-client",
@@ -2579,6 +2608,7 @@ dependencies = [
  "getrandom 0.3.4",
  "rgb-aluvm",
  "rgb-ascii-armor",
+ "rgb-baid64",
  "rgb-consensus",
  "rgb-invoicing",
  "rgb-strict-encoding",
@@ -2594,6 +2624,9 @@ name = "rgb-psbt-utils"
 version = "0.11.2-rc.2"
 dependencies = [
  "amplify",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
  "bp-std",
  "getrandom 0.3.4",
  "rgb-ops",
@@ -2617,6 +2650,9 @@ name = "rgb-strict-encoding"
 version = "1.0.6"
 dependencies = [
  "amplify",
+ "amplify_apfloat",
+ "amplify_derive",
+ "amplify_num",
  "bitcoin",
  "rgb-strict-encoding-derive",
  "serde",
@@ -2639,9 +2675,12 @@ name = "rgb-strict-types"
 version = "1.0.6"
 dependencies = [
  "amplify",
- "baid64",
+ "amplify_derive",
+ "amplify_num",
+ "amplify_syn",
  "indexmap 2.14.2",
  "rgb-ascii-armor",
+ "rgb-baid64",
  "rgb-strict-encoding",
  "serde",
  "serde_json",

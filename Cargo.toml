@@ -96,6 +96,8 @@ rgb-strict-types = { path = "./rgb-strict-types" }
 rgb-aluvm = { path = "./rgb-aluvm" }
 ## ascii-armor
 rgb-ascii-armor = { path = "./rgb-ascii-armor" }
+## baid64
+rgb-baid64 = { path = "./rgb-baid64" }
 ## rgb-api
 rgb-api = { path = "./rgb-api" }
 rgb-psbt-utils = { path = "./rgb-api/psbt" }
