@@ -4854,6 +4854,209 @@ fn validate_consignment_contract_state_evolve_fail() {
     ));
 }
 
+/// The state assigned by the genesis allocations `transition` spends, by assignment type
+fn genesis_prev_state(
+    genesis: &Genesis,
+    transition: &Transition,
+) -> BTreeMap<AssignmentType, Vec<RevealedState>> {
+    let mut prev_state = BTreeMap::<_, Vec<_>>::new();
+    for opout in &transition.inputs {
+        assert_eq!(opout.op, genesis.id());
+        let value = genesis
+            .assignments_by_type(opout.ty)
+            .unwrap()
+            .into_fungible_state_at(opout.no)
+            .unwrap();
+        prev_state
+            .entry(opout.ty)
+            .or_default()
+            .push(RevealedState::Fungible(value));
+    }
+    prev_state
+}
+
+/// The structure of an operation is checked against the schema from the operation alone: neither
+/// the contract state nor the state the operation spends is needed
+#[test]
+fn schema_rules_validate_structure() {
+    let consignment = get_consignment_from_json("consignment_B");
+    let rules = AssetSchema::from(consignment.schema_id()).schema_rules();
+    let genesis = consignment.genesis();
+    let wbundle = consignment.bundles.first().unwrap();
+    let transition = &wbundle.bundle.known_transitions[0].transition;
+    let (witness_id, bundle_id) = (wbundle.witness_id(), wbundle.bundle.bundle_id());
+
+    rules
+        .validate_structure(OrdOpRef::Genesis(genesis))
+        .unwrap();
+    rules
+        .validate_structure(OrdOpRef::Transition(transition, witness_id, bundle_id))
+        .unwrap();
+
+    // a genesis is checked to be of the schema of the rules
+    let other_rules = AssetSchema::Cfa.schema_rules();
+    let res = other_rules.validate_structure(OrdOpRef::Genesis(genesis));
+    assert_eq!(
+        res.unwrap_err(),
+        ValidationError::InvalidConsignment(Failure::SchemaMismatch {
+            expected: NIA_SCHEMA_ID,
+            actual: CFA_SCHEMA_ID
+        })
+    );
+
+    // the inputs are checked by the assignment type they name
+    let unknown_type = AssignmentType::with(42);
+    let mut unknown_input = transition.clone();
+    let mut inputs = transition.inputs.into_iter().collect::<Vec<_>>();
+    inputs.push(Opout::new(inputs[0].op, unknown_type, 0));
+    unknown_input.inputs = NonEmptyOrdSet::from_iter_checked(inputs).into();
+    let res = rules.validate_structure(OrdOpRef::Transition(&unknown_input, witness_id, bundle_id));
+    assert_eq!(
+        res.unwrap_err(),
+        ValidationError::InvalidConsignment(Failure::SchemaUnknownAssignmentType(
+            unknown_input.id(),
+            unknown_type
+        ))
+    );
+
+    // so is the transition type
+    let mut unknown = transition.clone();
+    unknown.transition_type = TransitionType::with(42);
+    let res = rules.validate_structure(OrdOpRef::Transition(&unknown, witness_id, bundle_id));
+    assert_eq!(
+        res.unwrap_err(),
+        ValidationError::InvalidConsignment(Failure::SchemaUnknownTransitionType(
+            unknown.id(),
+            TransitionType::with(42)
+        ))
+    );
+}
+
+/// The validator script of an operation only runs on an operation whose structure was checked,
+/// against a contract state it only reads and the state the operation spends
+#[test]
+fn schema_rules_validate_script() {
+    let consignment = get_consignment_from_json("consignment_B");
+    let rules = AssetSchema::from(consignment.schema_id()).schema_rules();
+    let contract_id = consignment.contract_id();
+    let genesis = consignment.genesis();
+    let wbundle = consignment.bundles.first().unwrap();
+    let transition = &wbundle.bundle.known_transitions[0].transition;
+    let op = OrdOpRef::Transition(transition, wbundle.witness_id(), wbundle.bundle.bundle_id());
+    let prev_state = genesis_prev_state(genesis, transition);
+    let no_prev_state = BTreeMap::new();
+    let state = Rc::new(RefCell::new(
+        FilteredContractState::<UnfilteredContractState>::init((rules.schema(), contract_id)),
+    ));
+    let issued_supply_items = || {
+        ContractStateAccess::global(&*RefCell::borrow(&state), GS_ISSUED_SUPPLY)
+            .unwrap()
+            .count()
+    };
+    let valid_genesis = rules
+        .validate_structure(OrdOpRef::Genesis(genesis))
+        .unwrap();
+    let valid_transition = rules.validate_structure(op).unwrap();
+
+    let claims = valid_genesis
+        .validate_script(state.clone(), &no_prev_state)
+        .unwrap();
+    assert!(claims.is_empty());
+    let claims = valid_transition
+        .validate_script(state.clone(), &prev_state)
+        .unwrap();
+    assert!(claims.is_empty());
+
+    // the script enforces what the structure can't, as it reads the state the operation spends:
+    // inputs and outputs must balance
+    let mut larger_prev_state = prev_state.clone();
+    larger_prev_state.get_mut(&OS_ASSET).unwrap()[0] =
+        RevealedState::Fungible(RevealedValue::new(u64::MAX));
+    let res = valid_transition.validate_script(state.clone(), &larger_prev_state);
+    assert_eq!(
+        res,
+        Err(ValidationError::InvalidConsignment(Failure::ScriptFailure(
+            transition.id(),
+            Some(ERRNO_NON_EQUAL_IN_OUT),
+            None
+        )))
+    );
+
+    // the state given as spent must hold one state per input, under the type of the input
+    let mut longer_prev_state = prev_state.clone();
+    let spent = longer_prev_state.get_mut(&OS_ASSET).unwrap();
+    spent.push(spent[0].clone());
+    let mut mistyped_prev_state = BTreeMap::new();
+    mistyped_prev_state.insert(AssignmentType::with(42), prev_state[&OS_ASSET].clone());
+    for (structure, mismatching, opid) in [
+        (&valid_transition, &no_prev_state, transition.id()),
+        (&valid_transition, &longer_prev_state, transition.id()),
+        (&valid_transition, &mistyped_prev_state, transition.id()),
+        (&valid_genesis, &prev_state, genesis.id()),
+    ] {
+        let res = structure.validate_script(state.clone(), mismatching);
+        assert_eq!(
+            res,
+            Err(ValidationError::InvalidConsignment(
+                Failure::PrevStateMismatch(opid)
+            ))
+        );
+    }
+
+    // the state is left as it was, while validate_state evolves it with the operation
+    assert_eq!(issued_supply_items(), 0);
+    rules
+        .validate_state(OrdOpRef::Genesis(genesis), state.clone(), &no_prev_state)
+        .unwrap();
+    assert_eq!(issued_supply_items(), 1);
+}
+
+/// The verdict of a validator script depends on the contract state it is run against
+#[test]
+fn schema_rules_validate_script_reads_contract_state() {
+    // the script loads the first item of a global state which only the transition itself adds
+    let global_type = GlobalStateType::with(42);
+    let code = rgbasm! {
+        put     a32[0],0;
+        ldc     global_type,a32[0],s16[0];
+        test;
+        ret;
+    };
+    let lib = Lib::assemble::<Instr<RgbIsa<FilteredContractState>>>(&code).unwrap();
+    let (consignment, rules) = scripted_transfer_with_libs(lib, vec![], 1);
+    let genesis = consignment.genesis();
+    let wbundle = consignment.bundles.first().unwrap();
+    let transition = &wbundle.bundle.known_transitions[0].transition;
+    let op = OrdOpRef::Transition(transition, wbundle.witness_id(), wbundle.bundle.bundle_id());
+    let prev_state = genesis_prev_state(genesis, transition);
+    let state = Rc::new(RefCell::new(
+        FilteredContractState::<UnfilteredContractState>::init((
+            rules.schema(),
+            consignment.contract_id(),
+        )),
+    ));
+    state
+        .borrow_mut()
+        .evolve_state(OrdOpRef::Genesis(genesis))
+        .unwrap();
+
+    let valid_transition = rules.validate_structure(op).unwrap();
+    let res = valid_transition.validate_script(state.clone(), &prev_state);
+    assert_eq!(
+        res,
+        Err(ValidationError::InvalidConsignment(Failure::ScriptFailure(
+            transition.id(),
+            None,
+            None
+        )))
+    );
+
+    state.borrow_mut().evolve_state(op).unwrap();
+    valid_transition
+        .validate_script(state, &prev_state)
+        .unwrap();
+}
+
 /// Phase 1 can be driven one bundle at a time, handing each witness to the
 /// caller as soon as the bundle it belongs to has been validated - so a caller
 /// can start resolving while the remaining bundles are still being checked.

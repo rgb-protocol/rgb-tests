@@ -47,6 +47,7 @@ pub use std::{
     num::NonZeroU32,
     path::{MAIN_SEPARATOR, PathBuf},
     process::{Command, Stdio},
+    rc::Rc,
     str::FromStr,
     sync::Arc,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -128,12 +129,13 @@ pub use psrgbt::{
 pub use rand::{Rng, RngCore, SeedableRng, rngs::StdRng, seq::SliceRandom};
 pub use rgb::{
     Anchor, Assign, AssignFungible, AssignmentDetails, AssignmentType, Assignments, BundleId,
-    DescriptorRgb, ExposedSeal, FungibleState, FungibleType, GenesisSchema, GenesisSeal,
+    DescriptorRgb, ExposedSeal, FungibleState, FungibleType, Genesis, GenesisSchema, GenesisSeal,
     GlobalDetails, GlobalStateSchema, GraphSeal, Identity, KnownTransition, MetaDetails, MetaType,
     MetaValue, Occurrences, OccurrencesMismatch, OpFullType, OpId, Opout, Outpoint,
-    OwnedStateSchema, RevealedData, RevealedValue, RgbDescr, RgbWallet, SqliteRgbWallet, StateType,
-    TapretKey, TransferParams, Transition, TransitionBundle, TransitionDetails, TransitionSchema,
-    TransitionType, TypedAssigns, Vin, VoidState, WalletProvider, WpkhDescr,
+    OwnedStateSchema, RevealedData, RevealedState, RevealedValue, RgbDescr, RgbWallet,
+    SqliteRgbWallet, StateType, TapretKey, TransferParams, Transition, TransitionBundle,
+    TransitionDetails, TransitionSchema, TransitionType, TypedAssigns, Vin, VoidState,
+    WalletProvider, WpkhDescr,
     assignments::AssignVec,
     bitcoin::{self, Sequence, TxIn, TxOut, Witness, absolute::LockTime},
     bitcoin::{
@@ -169,7 +171,7 @@ pub use rgb::{
         WitnessResolution, WitnessResolverError, WitnessSafety, WitnessStatus, WitnessTask,
     },
     vm::{
-        ContractStateAccess, ContractStateEvolve, GlobalStateEntry, GlobalsIter, RgbIsa,
+        ContractStateAccess, ContractStateEvolve, GlobalStateEntry, GlobalsIter, OrdOpRef, RgbIsa,
         UnknownGlobalStateType, WitnessOrd, WitnessPos,
     },
 };
