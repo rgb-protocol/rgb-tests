@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "lock_time": 0,
+  "input": [
+    {
+      "previous_output": "381420dc36c398908a0f52680211122eeef0302761947c51f7d6efae03525b15:1",
+      "script_sig": "",
+      "sequence": 0,
+      "witness": [
+        "304402201331d3d0ebf40728eff7fd41e59e71febe958cb478a2572d70aed505562eba98022049e19bde2d11302f8156e7e39644b894f43546f1276fc7b158e53c1162311dc001",
+        "02d2a61f62807bf028d05567185c20cee008d0169c331cf60cc25d6a57aad0e5ef"
+      ]
+    }
+  ],
+  "output": [
+    {
+      "value": 0,
+      "script_pubkey": "6a20e3f09bd491004d36e0c9cf57c455ade92891229f14137bd1e19a1db591b7ece4"
+    },
+    {
+      "value": 9000,
+      "script_pubkey": "0014c7a86904e8f44b9b43d34015e2456d44709bf32e"
+    },
+    {
+      "value": 99990600,
+      "script_pubkey": "0014a412da2eba1f678fba6ebe6fbe257f804c585ae9"
+    }
+  ]
+}

@@ -446,13 +446,19 @@ pub enum AssetInfo {
         issue_amounts: Vec<u64>,
     },
     Pfa {
-        spec: AssetSpec,
+        ticker: Option<UnicodeTicker>,
+        name: Name,
+        precision: Precision,
+        details: Option<Details>,
         terms: ContractTerms,
         issue_amounts: Vec<u64>,
         pubkey: CompressedPublicKey,
     },
     Ifa {
-        spec: AssetSpec,
+        ticker: Option<UnicodeTicker>,
+        name: Name,
+        precision: Precision,
+        details: Option<Details>,
         terms: ContractTerms,
         reject_list_url: Option<RejectListUrl>,
         issue_amounts: Vec<u64>,
@@ -460,7 +466,7 @@ pub enum AssetInfo {
         link_info: (Option<ContractId>, Option<Outpoint>),
     },
     Bfa {
-        ticker: UnicodeTicker,
+        ticker: Option<UnicodeTicker>,
         name: Name,
         precision: Precision,
         details: Option<Details>,
@@ -537,7 +543,7 @@ impl AssetInfo {
 
     pub fn default_pfa(issue_amounts: Vec<u64>, pubkey: CompressedPublicKey) -> Self {
         AssetInfo::pfa(
-            "PFATCKR",
+            Some("PFATCKR"),
             "PFA asset name",
             2,
             None,
@@ -550,7 +556,7 @@ impl AssetInfo {
 
     pub fn default_ifa(issue_amounts: Vec<u64>, inflation_info: Vec<(Outpoint, u64)>) -> Self {
         AssetInfo::ifa(
-            "IFATCKR",
+            Some("IFATCKR"),
             "IFA asset name",
             0,
             None,
@@ -576,7 +582,7 @@ impl AssetInfo {
 
     #[allow(clippy::too_many_arguments)]
     pub fn bfa(
-        ticker: &str,
+        ticker: Option<&str>,
         name: &str,
         precision: u8,
         details: Option<&str>,
@@ -593,7 +599,7 @@ impl AssetInfo {
             media: attachment,
         };
         Self::Bfa {
-            ticker: UnicodeTicker::try_from(ticker.to_owned()).unwrap(),
+            ticker: ticker.map(unicode_ticker),
             name: Name::try_from(name.to_owned()).unwrap(),
             precision: Precision::try_from(precision).unwrap(),
             details: details.map(|d| Details::try_from(d.to_owned()).unwrap()),
@@ -681,7 +687,7 @@ impl AssetInfo {
 
     #[allow(clippy::too_many_arguments)]
     pub fn pfa(
-        ticker: &str,
+        ticker: Option<&str>,
         name: &str,
         precision: u8,
         details: Option<&str>,
@@ -690,13 +696,6 @@ impl AssetInfo {
         issue_amounts: Vec<u64>,
         pubkey: CompressedPublicKey,
     ) -> Self {
-        let spec = AssetSpec::with(
-            ticker,
-            name,
-            Precision::try_from(precision).unwrap(),
-            details,
-        )
-        .unwrap();
         let text = RicardianContract::from_str(terms_text).unwrap();
         let attachment = terms_media_fpath.map(attachment_from_fpath);
         let terms = ContractTerms {
@@ -704,7 +703,10 @@ impl AssetInfo {
             media: attachment,
         };
         Self::Pfa {
-            spec,
+            ticker: ticker.map(unicode_ticker),
+            name: Name::try_from(name.to_owned()).unwrap(),
+            precision: Precision::try_from(precision).unwrap(),
+            details: details.map(|d| Details::try_from(d.to_owned()).unwrap()),
             terms,
             issue_amounts,
             pubkey,
@@ -713,7 +715,7 @@ impl AssetInfo {
 
     #[allow(clippy::too_many_arguments)]
     pub fn ifa(
-        ticker: &str,
+        ticker: Option<&str>,
         name: &str,
         precision: u8,
         details: Option<&str>,
@@ -724,13 +726,6 @@ impl AssetInfo {
         inflation_info: Vec<(Outpoint, u64)>,
         link_info: (Option<ContractId>, Option<Outpoint>),
     ) -> Self {
-        let spec = AssetSpec::with(
-            ticker,
-            name,
-            Precision::try_from(precision).unwrap(),
-            details,
-        )
-        .unwrap();
         let text = RicardianContract::from_str(terms_text).unwrap();
         let attachment = terms_media_fpath.map(attachment_from_fpath);
         let terms = ContractTerms {
@@ -738,7 +733,10 @@ impl AssetInfo {
             media: attachment,
         };
         Self::Ifa {
-            spec,
+            ticker: ticker.map(unicode_ticker),
+            name: Name::try_from(name.to_owned()).unwrap(),
+            precision: Precision::try_from(precision).unwrap(),
+            details: details.map(|d| Details::try_from(d.to_owned()).unwrap()),
             terms,
             reject_list_url: reject_list_url
                 .map(|u| RejectListUrl::try_from(u.to_owned()).unwrap()),
@@ -802,24 +800,31 @@ impl AssetInfo {
                 builder
             }
             Self::Pfa {
-                spec,
+                ticker,
+                name,
+                precision,
+                details,
                 terms,
                 issue_amounts,
                 pubkey,
-            } => builder
-                .add_global_state("pubkey", *pubkey)
-                .unwrap()
-                .add_global_state("spec", spec.clone())
-                .unwrap()
-                .add_global_state("terms", terms.clone())
-                .unwrap()
-                .add_global_state(
-                    "issuedSupply",
-                    Amount::from(issue_amounts.iter().sum::<u64>()),
-                )
-                .unwrap(),
+            } => {
+                builder = builder
+                    .add_global_state("pubkey", *pubkey)
+                    .unwrap()
+                    .add_global_state("terms", terms.clone())
+                    .unwrap()
+                    .add_global_state(
+                        "issuedSupply",
+                        Amount::from(issue_amounts.iter().sum::<u64>()),
+                    )
+                    .unwrap();
+                add_nominals(builder, ticker, name, precision, details)
+            }
             Self::Ifa {
-                spec,
+                ticker,
+                name,
+                precision,
+                details,
                 terms,
                 issue_amounts,
                 reject_list_url,
@@ -831,14 +836,13 @@ impl AssetInfo {
                 let inflation_amount =
                     Amount::from(inflation_info.iter().map(|(_, amt)| amt).sum::<u64>());
                 builder = builder
-                    .add_global_state("spec", spec.clone())
-                    .unwrap()
                     .add_global_state("terms", terms.clone())
                     .unwrap()
                     .add_global_state("issuedSupply", issue_amount)
                     .unwrap()
                     .add_global_state("maxSupply", issue_amount + inflation_amount)
                     .unwrap();
+                builder = add_nominals(builder, ticker, name, precision, details);
                 if let Some(reject_list_url) = reject_list_url {
                     builder = builder
                         .add_global_state("rejectListUrl", reject_list_url.clone())
@@ -863,21 +867,11 @@ impl AssetInfo {
                 ..
             } => {
                 builder = builder
-                    .add_global_state("ticker", ticker.clone())
-                    .unwrap()
-                    .add_global_state("name", name.clone())
-                    .unwrap()
-                    .add_global_state("precision", *precision)
-                    .unwrap()
                     .add_global_state("terms", terms.clone())
                     .unwrap()
                     .add_global_state("bridgeLocation", bridge_location.clone())
                     .unwrap();
-                if let Some(details) = details {
-                    builder = builder
-                        .add_global_state("details", details.clone())
-                        .unwrap()
-                }
+                builder = add_nominals(builder, ticker, name, precision, details);
                 if let Some(reject_list) = reject_list {
                     builder = builder
                         .add_global_state("rejectList", reject_list.clone())
@@ -1108,6 +1102,34 @@ fn broadcast_tx(tx: &Tx, indexer_url: &str) {
 pub fn broadcast_tx_and_mine(tx: &Tx, instance: u8) {
     broadcast_tx(tx, &indexer_url(instance, Network::Regtest));
     mine_custom(false, instance, 1);
+}
+
+fn unicode_ticker(ticker: &str) -> UnicodeTicker {
+    UnicodeTicker::try_from(ticker.to_owned()).unwrap()
+}
+
+/// Adds the ticker, name, precision and details global states to `builder`
+fn add_nominals(
+    mut builder: ContractBuilder,
+    ticker: &Option<UnicodeTicker>,
+    name: &Name,
+    precision: &Precision,
+    details: &Option<Details>,
+) -> ContractBuilder {
+    builder = builder
+        .add_global_state("name", name.clone())
+        .unwrap()
+        .add_global_state("precision", *precision)
+        .unwrap();
+    if let Some(ticker) = ticker {
+        builder = builder.add_global_state("ticker", ticker.clone()).unwrap()
+    }
+    if let Some(details) = details {
+        builder = builder
+            .add_global_state("details", details.clone())
+            .unwrap()
+    }
+    builder
 }
 
 pub fn attachment_from_fpath(fpath: &str) -> Attachment {
@@ -1447,7 +1469,7 @@ where
             address: EvmAddress::default(),
         });
         let asset_info = AssetInfo::bfa(
-            "BFATCKR",
+            Some("BFATCKR"),
             "BFA asset name",
             2,
             None,

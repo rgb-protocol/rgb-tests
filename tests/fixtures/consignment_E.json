@@ -3,8 +3,8 @@
   "transfer": true,
   "genesis": {
     "ffv": 0,
-    "schemaId": "rgb:sch:3I0xZVEQnQxYVk7vDnh5uNtQyUfsmThw6dX9n_Gvb5o#mama-swing-album",
-    "timestamp": 1793645472,
+    "schemaId": "rgb:sch:8bXZ1WTxWbsiG6iaHXJppEOlTPV46BWbtyc4mHCOBIk#british-organic-hippie",
+    "timestamp": 1797446083,
     "issuer": "ssi:anonymous",
     "chainNet": "bitcoinRegtest",
     "sealClosingStrategy": "firstOpretOrTapret",
@@ -36,9 +36,9 @@
           {
             "seal": {
               "revealed": {
-                "txid": "1ba68ab96e63f3a84898be49d698b80d24396d4dce907401d214883b64464f05",
-                "vout": 1,
-                "blinding": 11247663857163171648
+                "txid": "74fdd01e4715711157f7b074ed700649001552c4ae6e9f7105f5371aed6eb068",
+                "vout": 0,
+                "blinding": 4915527502968052028
               }
             },
             "state": null
@@ -46,9 +46,9 @@
           {
             "seal": {
               "revealed": {
-                "txid": "ae9b8df6bc27e7fcd650e57acdc4424d4c16a3dd8600e8b31db3218ea867305e",
-                "vout": 0,
-                "blinding": 16880549007968186595
+                "txid": "91c591f6cf943130d8933798af2a6243e07a1cfcd64cbd51e662d6e0e2382b79",
+                "vout": 1,
+                "blinding": 9795131621145758302
               }
             },
             "state": null
@@ -64,13 +64,13 @@
         "lock_time": 0,
         "input": [
           {
-            "previous_output": "1ba68ab96e63f3a84898be49d698b80d24396d4dce907401d214883b64464f05:1",
+            "previous_output": "74fdd01e4715711157f7b074ed700649001552c4ae6e9f7105f5371aed6eb068:0",
             "script_sig": "",
             "sequence": 0,
             "witness": []
           },
           {
-            "previous_output": "7cf1265664e2cc9ac46f0a926420147e20f5b30d3babb3eeb1ab0688b1b59a09:1",
+            "previous_output": "6e0786b28d62b172e29531bc08cbfaee1d34099352da255c9736b2227bcc98f1:1",
             "script_sig": "",
             "sequence": 0,
             "witness": []
@@ -79,37 +79,37 @@
         "output": [
           {
             "value": 0,
-            "script_pubkey": "6a20cd3a31fff0039f1e5827f76cf063dc758395063630142c2064d28a22134f864b"
+            "script_pubkey": "6a207107b4f5960992f32147a1970a8e703a578bf412d2abf5b66a7662c20dde087f"
           },
           {
             "value": 199999600,
-            "script_pubkey": "001415705f84d50a9719733f7776a456ae820e259325"
+            "script_pubkey": "0014ef63177cd3947b7819e3ba07c3f6c0267f9e1abf"
           }
         ]
       },
       "spvProof": null,
       "anchor": {
         "mpcProof": {
-          "pos": 1,
+          "pos": 2,
           "cofactor": 0,
           "path": [
-            "08150762a2f3fdace7e73fdc9b6f7d6e97f0b876f0fb327cf3c503a8292cc704",
-            "22968c376129361002f228ac998d45e3165a2caa6f479ee706656194f1cf9d44",
-            "73ff50fede6a3e43a9c4fe9dfb5d4639709a52f1a590c67fbd366247c49fb5ad"
+            "36be7fa70a1518bc541684a3a1f5a568eb217b5b39290ef72a629c25714cfdec",
+            "41810aef8e1ba0b9ffbe26a0cfd82ce11197544bd0f82ae19eab2fed5d5cd698",
+            "3d66df8e9aa6a9556af0af396dae56294a5fb27ac11cc92dcf09d200b22d88cc"
           ]
         },
         "dbcProof": null
       },
       "bundle": {
         "inputMap": {
-          "f1c6248e9528dca5768db9a811a5418c97575b26514c22b55ebbcf0beb63e5b7/4013/0": "8469b33ebf681319c5b7a4c5aaed54aa6a49dfe0a4c4fe110a3aae6cb91ce0b1"
+          "1a679938802ae6f57aec30f236ec79b255969f64ee662dccc7b8cd592f90f27b/4013/0": "0d6d511b0c17234d7255970eaa4eda8713e33d5293ede0353c7684516c3a84aa"
         },
         "knownTransitions": [
           {
-            "opid": "8469b33ebf681319c5b7a4c5aaed54aa6a49dfe0a4c4fe110a3aae6cb91ce0b1",
+            "opid": "0d6d511b0c17234d7255970eaa4eda8713e33d5293ede0353c7684516c3a84aa",
             "transition": {
               "ffv": 0,
-              "contractId": "rgb:8cYkjpUo-3KV2jbm-oEaVBjJ-dXWyZRT-CK1XrvP-C_tj5bc",
+              "contractId": "rgb:GmeZOIAq-5vV67DD-yNux5sl-WWn2TuZ-i3Mx7jN-WS_Q8ns",
               "nonce": 18446744073709551615,
               "transitionType": 8013,
               "metadata": {
@@ -121,7 +121,7 @@
                 ]
               },
               "inputs": [
-                "f1c6248e9528dca5768db9a811a5418c97575b26514c22b55ebbcf0beb63e5b7/4013/0"
+                "1a679938802ae6f57aec30f236ec79b255969f64ee662dccc7b8cd592f90f27b/4013/0"
               ],
               "assignments": {
                 "4000": {
@@ -132,7 +132,7 @@
                         "revealed": {
                           "txid": null,
                           "vout": 1,
-                          "blinding": 17864493407660700588
+                          "blinding": 7385085522766310282
                         }
                       },
                       "state": 1000
@@ -152,13 +152,13 @@
         "lock_time": 0,
         "input": [
           {
-            "previous_output": "2f90baf9f9bee93dd4b21225d28ca3dc3aa4c3096dd428b9419fbfab6b04adaa:1",
+            "previous_output": "20ff6d6b0230c435afa339c054d839cf0d315532fe08a9e25dc281ea7da1ca0b:1",
             "script_sig": "",
             "sequence": 0,
             "witness": []
           },
           {
-            "previous_output": "ae9b8df6bc27e7fcd650e57acdc4424d4c16a3dd8600e8b31db3218ea867305e:0",
+            "previous_output": "91c591f6cf943130d8933798af2a6243e07a1cfcd64cbd51e662d6e0e2382b79:1",
             "script_sig": "",
             "sequence": 0,
             "witness": []
@@ -167,80 +167,48 @@
         "output": [
           {
             "value": 0,
-            "script_pubkey": "6a20ffac4e475804544d12a5f03577aba3ce1fed7b49a41b57768debf470384a3133"
+            "script_pubkey": "6a2026ed25fa1b9d656914ced012b073d9bd0d1b76b5e256cadc42ccd870c849f2dc"
           },
           {
             "value": 149999600,
-            "script_pubkey": "001496c3c7d992a9cf4c5f81e2fd3e749e06859a7745"
+            "script_pubkey": "0014c3aa0c1059646d52e0f9986cba504f2111a4215d"
           },
           {
             "value": 149999600,
-            "script_pubkey": "00147ec3b72d9708574448fca45a3f334d76df1a28e6"
+            "script_pubkey": "0014da8d904acd00b7ab2f64097fccccb40379bd7d64"
           }
         ]
       },
       "spvProof": null,
       "anchor": {
         "mpcProof": {
-          "pos": 1,
+          "pos": 2,
           "cofactor": 0,
           "path": [
-            "c29d6d4c54493e85309bbdb7e909594220506828c3acaa1ad1ee59971a0c1a8d",
-            "76d6b1232adde555c6ee865f5163c83564b6a1541ec30ce5ec908d7b7a485ea2",
-            "2360d123c43fde7a249d6e656f8fdc9fb81c39432bdaf4deb561d355083e90da"
+            "fbcb50e58d3d11a6065316058b7d0a7d66b2099fb100e016342a2e98b1b79546",
+            "4fd49c2a92963dbd90b140e412f6125b932ab7fa04d87fad647f55b39460d6cd",
+            "df7fd9d376995c708a0e776f029d78fb63681946ad49a971a832fa2d541cfb49"
           ]
         },
         "dbcProof": null
       },
       "bundle": {
         "inputMap": {
-          "8469b33ebf681319c5b7a4c5aaed54aa6a49dfe0a4c4fe110a3aae6cb91ce0b1/4000/0": "84bc0144718a0480d3b7520c1eb3c4e7c253a81590a21c38ef2ae66db320f408",
-          "f1c6248e9528dca5768db9a811a5418c97575b26514c22b55ebbcf0beb63e5b7/4013/1": "c38c76cc318f44750b7bda292ca879a9372e715af5194c41399a13e14870aa0d"
+          "0d6d511b0c17234d7255970eaa4eda8713e33d5293ede0353c7684516c3a84aa/4000/0": "71256d9aaeec15c19cc42e67f0c2eb326d7b1ecadb141760a52d3f49eeabcd4e",
+          "1a679938802ae6f57aec30f236ec79b255969f64ee662dccc7b8cd592f90f27b/4013/1": "8fd7ae9fe279003b7d822f6c1f0ee6857da3ff3de226427da69508db170405e3"
         },
         "knownTransitions": [
           {
-            "opid": "84bc0144718a0480d3b7520c1eb3c4e7c253a81590a21c38ef2ae66db320f408",
+            "opid": "8fd7ae9fe279003b7d822f6c1f0ee6857da3ff3de226427da69508db170405e3",
             "transition": {
               "ffv": 0,
-              "contractId": "rgb:8cYkjpUo-3KV2jbm-oEaVBjJ-dXWyZRT-CK1XrvP-C_tj5bc",
-              "nonce": 18446744073709551615,
-              "transitionType": 10000,
-              "metadata": {},
-              "globals": {},
-              "inputs": [
-                "8469b33ebf681319c5b7a4c5aaed54aa6a49dfe0a4c4fe110a3aae6cb91ce0b1/4000/0"
-              ],
-              "assignments": {
-                "4000": {
-                  "type": "fungible",
-                  "items": [
-                    {
-                      "seal": {
-                        "revealed": {
-                          "txid": null,
-                          "vout": 1,
-                          "blinding": 8951369337182336197
-                        }
-                      },
-                      "state": 1000
-                    }
-                  ]
-                }
-              },
-              "signature": null
-            }
-          },
-          {
-            "opid": "c38c76cc318f44750b7bda292ca879a9372e715af5194c41399a13e14870aa0d",
-            "transition": {
-              "ffv": 0,
-              "contractId": "rgb:8cYkjpUo-3KV2jbm-oEaVBjJ-dXWyZRT-CK1XrvP-C_tj5bc",
+              "contractId": "rgb:GmeZOIAq-5vV67DD-yNux5sl-WWn2TuZ-i3Mx7jN-WS_Q8ns",
               "nonce": 18446744073709551615,
               "transitionType": 8014,
               "metadata": {},
               "globals": {},
               "inputs": [
-                "f1c6248e9528dca5768db9a811a5418c97575b26514c22b55ebbcf0beb63e5b7/4013/1"
+                "1a679938802ae6f57aec30f236ec79b255969f64ee662dccc7b8cd592f90f27b/4013/1"
               ],
               "assignments": {
                 "4013": {
@@ -251,10 +219,42 @@
                         "revealed": {
                           "txid": null,
                           "vout": 2,
-                          "blinding": 3784366082642624271
+                          "blinding": 7776414127789402418
                         }
                       },
                       "state": null
+                    }
+                  ]
+                }
+              },
+              "signature": null
+            }
+          },
+          {
+            "opid": "71256d9aaeec15c19cc42e67f0c2eb326d7b1ecadb141760a52d3f49eeabcd4e",
+            "transition": {
+              "ffv": 0,
+              "contractId": "rgb:GmeZOIAq-5vV67DD-yNux5sl-WWn2TuZ-i3Mx7jN-WS_Q8ns",
+              "nonce": 18446744073709551615,
+              "transitionType": 10000,
+              "metadata": {},
+              "globals": {},
+              "inputs": [
+                "0d6d511b0c17234d7255970eaa4eda8713e33d5293ede0353c7684516c3a84aa/4000/0"
+              ],
+              "assignments": {
+                "4000": {
+                  "type": "fungible",
+                  "items": [
+                    {
+                      "seal": {
+                        "revealed": {
+                          "txid": null,
+                          "vout": 1,
+                          "blinding": 12643540346328230502
+                        }
+                      },
+                      "state": 1000
                     }
                   ]
                 }

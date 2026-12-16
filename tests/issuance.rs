@@ -236,7 +236,7 @@ fn issue_ifa(wallet_desc: DescriptorType) {
     let mut wallet = BpTestWallet::with_descriptor(&wallet_desc);
 
     let issued_supply = 999;
-    let ticker = "TCKR";
+    let ticker = "₮CKR";
     let name = "asset name";
     let precision = 2;
     let details = Some("some details");
@@ -246,7 +246,7 @@ fn issue_ifa(wallet_desc: DescriptorType) {
     let inflation_info = vec![(wallet.get_utxo(None), 7), (wallet.get_utxo(None), 9)];
     let inflation_supply: u64 = inflation_info.iter().map(|(_, amt)| amt).sum();
     let asset_info = AssetInfo::ifa(
-        ticker,
+        Some(ticker),
         name,
         precision,
         details,
@@ -260,10 +260,13 @@ fn issue_ifa(wallet_desc: DescriptorType) {
     let contract_id = wallet.issue_with_info(asset_info, vec![], None, None);
 
     let contract = wallet.contract_wrapper::<InflatableFungibleAsset>(contract_id);
-    let spec = contract.spec();
-    assert_eq!(spec.ticker.to_string(), ticker.to_string());
-    assert_eq!(spec.name.to_string(), name.to_string());
-    assert_eq!(spec.precision.decimals(), precision);
+    assert_eq!(contract.ticker().unwrap().to_string(), ticker);
+    assert_eq!(contract.name().to_string(), name);
+    assert_eq!(contract.precision().decimals(), precision);
+    assert_eq!(
+        contract.details().map(|d| d.to_string()).as_deref(),
+        details
+    );
     let terms = contract.contract_terms();
     assert_eq!(terms.text.to_string(), terms_text.to_string());
     let terms_media = terms.media.unwrap();
@@ -317,12 +320,13 @@ fn issue_bfa(#[case] reject_list: Option<RejectListLocation>) {
         chain_id: BFA_CHAIN_ID,
         address: EvmAddress::default(),
     });
-    let ticker = "₿FAティッカー";
+    // 16 characters, the maximum: 8 of them take 4 bytes in UTF-8
+    let ticker = "₿FAティッカー🦀🦀🦀🦀🦀🦀🦀🦀";
     let name = "BFA asset name";
     let precision = 2;
     let details = Some("BFA details");
     let asset_info = AssetInfo::bfa(
-        ticker,
+        Some(ticker),
         name,
         precision,
         details,
@@ -335,7 +339,7 @@ fn issue_bfa(#[case] reject_list: Option<RejectListLocation>) {
     let contract_id = wallet.issue_with_info(asset_info, vec![], None, None);
 
     let contract = wallet.contract_wrapper::<BridgedFungibleAsset>(contract_id);
-    assert_eq!(contract.ticker().to_string(), ticker);
+    assert_eq!(contract.ticker().unwrap().to_string(), ticker);
     assert_eq!(contract.name().to_string(), name);
     assert_eq!(contract.precision().decimals(), precision);
     assert_eq!(
@@ -344,6 +348,83 @@ fn issue_bfa(#[case] reject_list: Option<RejectListLocation>) {
     );
     assert_eq!(contract.bridge_location(), bridge_location);
     assert_eq!(contract.reject_list(), reject_list);
+}
+
+#[rstest]
+#[case(AS::Pfa)]
+#[case(AS::Ifa)]
+#[case(AS::Bfa)]
+fn issue_without_ticker(#[case] asset_schema: AssetSchema) {
+    println!("asset_schema {asset_schema:?}");
+
+    initialize();
+
+    let mut wallet = BpTestWallet::with_descriptor(&DescriptorType::Wpkh);
+
+    let name = "asset name";
+    let precision = 2;
+    let asset_info = match asset_schema {
+        AS::Pfa => AssetInfo::pfa(
+            None,
+            name,
+            precision,
+            None,
+            "PFA terms",
+            None,
+            vec![999],
+            CompressedPublicKey::from_str(
+                "03b2dbebaf199c3e49bb18d2690f3d6777e566d6b075dce432c8f4f5cf2ffd3d8d",
+            )
+            .unwrap(),
+        ),
+        AS::Ifa => AssetInfo::ifa(
+            None,
+            name,
+            precision,
+            None,
+            "IFA terms",
+            None,
+            None,
+            vec![999],
+            vec![],
+            (None, None),
+        ),
+        AS::Bfa => AssetInfo::bfa(
+            None,
+            name,
+            precision,
+            None,
+            "BFA terms",
+            None,
+            BridgeLocation::Evm(EvmContract {
+                chain_id: BFA_CHAIN_ID,
+                address: EvmAddress::default(),
+            }),
+            None,
+            vec![wallet.get_utxo(None)],
+        ),
+        _ => unreachable!(),
+    };
+    let contract_id = wallet.issue_with_info(asset_info, vec![], None, None);
+
+    let (ticker, contract_name, contract_precision) = match asset_schema {
+        AS::Pfa => {
+            let contract = wallet.contract_wrapper::<PermissionedFungibleAsset>(contract_id);
+            (contract.ticker(), contract.name(), contract.precision())
+        }
+        AS::Ifa => {
+            let contract = wallet.contract_wrapper::<InflatableFungibleAsset>(contract_id);
+            (contract.ticker(), contract.name(), contract.precision())
+        }
+        AS::Bfa => {
+            let contract = wallet.contract_wrapper::<BridgedFungibleAsset>(contract_id);
+            (contract.ticker(), contract.name(), contract.precision())
+        }
+        _ => unreachable!(),
+    };
+    assert_eq!(ticker, None);
+    assert_eq!(contract_name.to_string(), name);
+    assert_eq!(contract_precision.decimals(), precision);
 }
 
 #[apply(descriptor)]
@@ -546,12 +627,12 @@ fn deterministic_contract_id(#[case] asset_schema: AssetSchema) {
             .unwrap();
             (
                 AssetInfo::default_pfa(vec![999], pubkey),
-                "rgb:FeW5Q9la-Mh9xBy6-wAuWVmR-QUu_Cz4-ZfOo3Kt-20gmoPM",
+                "rgb:aZOg6etB-TeXxAZ_-DzuxKwk-QE9zqhO-gN2v8nC-adBghQ0",
             )
         }
         AssetSchema::Ifa => (
             AssetInfo::default_ifa(vec![999], vec![]),
-            "rgb:EyXEB31Q-zCJ3T7a-w~AGshH-_3tdBU4-_n34m~R-b8rCi3o",
+            "rgb:XfN~0v3n-9W2m2B_-pgcF6Ic-38gLM~l-6Jpc24r-BdN~_hQ",
         ),
         AssetSchema::Bfa => unreachable!("BFA requires mint, not tested here"),
     };

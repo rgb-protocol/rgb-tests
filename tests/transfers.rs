@@ -3202,7 +3202,7 @@ fn contract_linking() {
     let mint_right_utxo = wlt_1.get_utxo(None);
     let bfa_link_utxo = wlt_1.get_utxo(None);
     let mut asset_info_2 = AssetInfo::bfa(
-        "BFATCKR",
+        Some("BFATCKR"),
         "BFA asset name",
         2,
         None,
