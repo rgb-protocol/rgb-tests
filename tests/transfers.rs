@@ -3961,6 +3961,371 @@ fn unvetted_spv_proof_is_not_stored(#[case] resolver_serves_headers: bool) {
     );
 }
 
+/// Wallets which have sent a mined witness and hold an SPV proof for it pointing beyond the
+/// tip, as a bogus proof would: the 1st wallet, the 2nd one (the holder), the contract and
+/// the witness, with the proof.
+fn setup_spv_proof_beyond_tip() -> (BpTestWallet, BpTestWallet, ContractId, Txid, SpvProof) {
+    let mut wlt_1 = BpTestWallet::with_descriptor(&DescriptorType::Wpkh);
+    let mut wlt_2 = BpTestWallet::with_descriptor(&DescriptorType::Wpkh);
+
+    let contract_id = wlt_1.issue_nia(600, None);
+
+    let (_, tx) = wlt_1.send(
+        &mut wlt_2,
+        TransferType::Blinded,
+        contract_id,
+        400,
+        1000,
+        None,
+    );
+    let witness = txid_bp_to_bitcoin(tx.txid());
+
+    // the regtest chain keeps growing while tests run, so the proof points far beyond the tip
+    let resolver = wlt_2.get_resolver();
+    let beyond_tip = SpvProof {
+        block_height: NonZeroU32::MAX,
+        ..resolver.resolve_spv_proof(witness).unwrap()
+    };
+    wlt_2
+        .stock_mut()
+        .store_spv_proof(witness, beyond_tip.clone())
+        .unwrap();
+    wlt_1.sync_and_update_witnesses(None);
+
+    (wlt_1, wlt_2, contract_id, witness, beyond_tip)
+}
+
+/// An SPV proof pointing beyond the tip, for a witness mined at another height, is wrong for
+/// this chain: it is treated as a proof failing to verify, reported as invalid by validation
+/// and dropped by the stock.
+#[test]
+fn spv_proof_beyond_tip_is_refuted() {
+    initialize();
+
+    let (mut wlt_1, mut wlt_2, contract_id, witness, beyond_tip) = setup_spv_proof_beyond_tip();
+    let schema_id = wlt_1.schema_id(contract_id);
+
+    // every indexer reports a height with no block as such, not as a failure to fetch its
+    // header
+    let mut resolvers = vec![wlt_2.get_resolver()];
+    // the bitcoind RPC is only exposed under the electrum profile
+    if *INDEXER.get().unwrap() == Indexer::Electrum {
+        resolvers.push(wlt_2.get_bitcoind_resolver());
+    }
+    for resolver in &resolvers {
+        assert_eq!(
+            resolver.get_block_header(beyond_tip.block_height),
+            Err(WitnessResolverError::NoBlockAtHeight(
+                beyond_tip.block_height
+            ))
+        );
+    }
+
+    // a consignment carrying it is accepted, the proof being reported as invalid
+    let invoice = wlt_1.invoice(contract_id, schema_id, 100, InvoiceType::Blinded(None));
+    let (consignment, tx_2, _, _) = wlt_2.pay_full(invoice, Some(1000), None, true, None);
+    wlt_2.mine_tx(&txid_bp_to_bitcoin(tx_2.txid()), false);
+    assert!(
+        consignment
+            .bundles
+            .iter()
+            .any(|wb| wb.witness_id() == witness && wb.spv_proof.as_ref() == Some(&beyond_tip))
+    );
+    let wlt_1_resolver = wlt_1.get_resolver();
+    let validated = consignment
+        .validate(
+            &AssetSchema::Nia.schema_rules(),
+            &wlt_1_resolver,
+            &ValidationConfig {
+                chain_net: wlt_1.chain_net(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let status = validated.clone().into_validation_status();
+    assert_eq!(status.validity(), Validity::Warnings);
+    assert!(
+        status
+            .warnings
+            .iter()
+            .any(|w| matches!(w, Warning::InvalidSpvProof(_, txid) if *txid == witness)),
+        "unexpected warnings: {:?}",
+        status.warnings
+    );
+
+    // the receiver doesn't store it
+    wlt_1
+        .stock_mut()
+        .accept_transfer(validated, &wlt_1_resolver)
+        .unwrap();
+    assert!(
+        wlt_1
+            .stock()
+            .as_store()
+            .witness(witness)
+            .unwrap()
+            .unwrap()
+            .spv_proof
+            .is_none()
+    );
+    assert!(matches!(
+        wlt_1.stock().as_store().witness_ord(witness).unwrap(),
+        Some(WitnessOrd::Mined(_))
+    ));
+    wlt_1.check_allocations(contract_id, schema_id, vec![200, 100], false);
+
+    // the holder drops it when updating the witnesses, which stay mined
+    wlt_2.sync_and_update_witnesses(None);
+    assert!(
+        wlt_2
+            .stock()
+            .as_store()
+            .witness(witness)
+            .unwrap()
+            .unwrap()
+            .spv_proof
+            .is_none()
+    );
+    assert!(matches!(
+        wlt_2.stock().as_store().witness_ord(witness).unwrap(),
+        Some(WitnessOrd::Mined(_))
+    ));
+    wlt_2.check_allocations(contract_id, schema_id, vec![300], false);
+}
+
+/// Resolver behind the chain an SPV proof was built on, not knowing `witness` (`ord` is `None`)
+/// or seeing it as `ord`.
+struct BehindResolver<'a> {
+    witness: Txid,
+    ord: Option<WitnessOrd>,
+    fallback: &'a AnyResolver,
+}
+
+impl ResolveWitness for BehindResolver<'_> {
+    fn resolve_witness(&self, witness_id: Txid) -> Result<WitnessStatus, WitnessResolverError> {
+        let status = self.fallback.resolve_witness(witness_id)?;
+        if witness_id != self.witness {
+            return Ok(status);
+        }
+        Ok(match (status, self.ord) {
+            (WitnessStatus::Resolved(tx, _), Some(ord)) => WitnessStatus::Resolved(tx, ord),
+            _ => WitnessStatus::Unresolved,
+        })
+    }
+    fn get_block_header(&self, height: NonZeroU32) -> Result<BlockHeader, WitnessResolverError> {
+        self.fallback.get_block_header(height)
+    }
+    fn check_chain_net(&self, chain_net: ChainNet) -> Result<(), WitnessResolverError> {
+        self.fallback.check_chain_net(chain_net)
+    }
+}
+
+/// An SPV proof pointing beyond the tip, for a witness the resolver sees in the mempool, may
+/// just come from a chain the resolver is behind: the proof is left unchecked and the witness
+/// takes the ord the resolver sees, as with a resolver serving no headers. The receiver doesn't
+/// store the proof, while the holder keeps it.
+#[test]
+fn spv_proof_beyond_tip_of_mempool_witness_is_unchecked() {
+    initialize();
+
+    let (mut wlt_1, mut wlt_2, contract_id, witness, beyond_tip) = setup_spv_proof_beyond_tip();
+    let schema_id = wlt_1.schema_id(contract_id);
+
+    let wlt_1_resolver = wlt_1.get_resolver();
+    let wlt_1_behind = BehindResolver {
+        witness,
+        ord: Some(WitnessOrd::Tentative),
+        fallback: &wlt_1_resolver,
+    };
+    let wlt_2_resolver = wlt_2.get_resolver();
+    let wlt_2_behind = BehindResolver {
+        witness,
+        ord: Some(WitnessOrd::Tentative),
+        fallback: &wlt_2_resolver,
+    };
+
+    let invoice = wlt_1.invoice(contract_id, schema_id, 100, InvoiceType::Blinded(None));
+    let (consignment, tx_2, _, _) = wlt_2.pay_full(invoice, Some(1000), None, true, None);
+    wlt_2.mine_tx(&txid_bp_to_bitcoin(tx_2.txid()), false);
+    assert!(
+        consignment
+            .bundles
+            .iter()
+            .any(|wb| wb.witness_id() == witness && wb.spv_proof.as_ref() == Some(&beyond_tip))
+    );
+
+    // validation succeeds without reporting the proof as invalid
+    let validated = consignment
+        .validate(
+            &AssetSchema::Nia.schema_rules(),
+            &wlt_1_behind,
+            &ValidationConfig {
+                chain_net: wlt_1.chain_net(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let status = validated.clone().into_validation_status();
+    assert!(
+        !status
+            .warnings
+            .iter()
+            .any(|w| matches!(w, Warning::InvalidSpvProof(..))),
+        "unexpected warnings: {:?}",
+        status.warnings
+    );
+
+    // the receiver accepts it, with the witness in the mempool, and doesn't store the proof
+    wlt_1
+        .stock_mut()
+        .accept_transfer(validated, &wlt_1_behind)
+        .unwrap();
+    assert!(
+        wlt_1
+            .stock()
+            .as_store()
+            .witness(witness)
+            .unwrap()
+            .unwrap()
+            .spv_proof
+            .is_none()
+    );
+    assert_eq!(
+        wlt_1.stock().as_store().witness_ord(witness).unwrap(),
+        Some(WitnessOrd::Tentative)
+    );
+
+    // once the resolver catches up, the witness is mined
+    let res = wlt_1
+        .stock_mut()
+        .update_witnesses(&wlt_1_resolver, 1, vec![])
+        .unwrap();
+    assert!(res.failed.is_empty(), "{res:?}");
+    assert!(matches!(
+        wlt_1.stock().as_store().witness_ord(witness).unwrap(),
+        Some(WitnessOrd::Mined(_))
+    ));
+    wlt_1.check_allocations(contract_id, schema_id, vec![200, 100], false);
+
+    // the holder's witness takes the ord the resolver sees, the holder keeping the proof
+    let res = wlt_2
+        .stock_mut()
+        .update_witnesses(&wlt_2_behind, 1, vec![])
+        .unwrap();
+    assert!(res.failed.is_empty(), "{res:?}");
+    assert_eq!(
+        wlt_2.stock().as_store().witness_ord(witness).unwrap(),
+        Some(WitnessOrd::Tentative)
+    );
+    assert_eq!(
+        wlt_2
+            .stock()
+            .as_store()
+            .witness(witness)
+            .unwrap()
+            .unwrap()
+            .spv_proof
+            .as_ref(),
+        Some(&beyond_tip)
+    );
+}
+
+/// An SPV proof pointing beyond the tip doesn't change how a witness the resolver doesn't know
+/// is treated: the consignment is rejected and the holder's witness is left unresolved, as
+/// without a proof, while the holder keeps the proof, which the resolver being behind doesn't
+/// make bad.
+#[test]
+fn spv_proof_beyond_tip_of_unknown_witness_is_treated_as_without_it() {
+    initialize();
+
+    let (mut wlt_1, mut wlt_2, contract_id, witness, beyond_tip) = setup_spv_proof_beyond_tip();
+    let schema_id = wlt_1.schema_id(contract_id);
+
+    let wlt_1_resolver = wlt_1.get_resolver();
+    let wlt_1_behind = BehindResolver {
+        witness,
+        ord: None,
+        fallback: &wlt_1_resolver,
+    };
+    let wlt_2_resolver = wlt_2.get_resolver();
+    let wlt_2_behind = BehindResolver {
+        witness,
+        ord: None,
+        fallback: &wlt_2_resolver,
+    };
+
+    let invoice = wlt_1.invoice(contract_id, schema_id, 100, InvoiceType::Blinded(None));
+    let (consignment, tx_2, _, _) = wlt_2.pay_full(invoice, Some(1000), None, true, None);
+    wlt_2.mine_tx(&txid_bp_to_bitcoin(tx_2.txid()), false);
+    assert!(
+        consignment
+            .bundles
+            .iter()
+            .any(|wb| wb.witness_id() == witness && wb.spv_proof.as_ref() == Some(&beyond_tip))
+    );
+    let validation_config = ValidationConfig {
+        chain_net: wlt_1.chain_net(),
+        ..Default::default()
+    };
+
+    // validation rejects the consignment, as the witness has no public transaction
+    assert!(matches!(
+        consignment
+            .clone()
+            .validate(
+                &AssetSchema::Nia.schema_rules(),
+                &wlt_1_behind,
+                &validation_config
+            )
+            .unwrap_err(),
+        ValidationError::InvalidConsignment(Failure::SealNoPubWitness(_, txid)) if txid == witness
+    ));
+
+    // so does accepting it, if the resolver falls behind after validation
+    let validated = consignment
+        .validate(
+            &AssetSchema::Nia.schema_rules(),
+            &wlt_1_resolver,
+            &validation_config,
+        )
+        .unwrap();
+    assert!(matches!(
+        wlt_1
+            .stock_mut()
+            .accept_transfer(validated.clone(), &wlt_1_behind),
+        Err(StockError::AbsentValidWitness)
+    ));
+
+    // once the resolver catches up, the same consignment is accepted
+    wlt_1
+        .stock_mut()
+        .accept_transfer(validated, &wlt_1_resolver)
+        .unwrap();
+    wlt_1.check_allocations(contract_id, schema_id, vec![200, 100], false);
+
+    // updating the witnesses of the holder leaves it unresolved too, keeping the proof
+    let res = wlt_2
+        .stock_mut()
+        .update_witnesses(&wlt_2_behind, 1, vec![])
+        .unwrap();
+    assert!(res.failed.is_empty(), "{res:?}");
+    assert_eq!(
+        wlt_2.stock().as_store().witness_ord(witness).unwrap(),
+        Some(WitnessOrd::Archived)
+    );
+    assert_eq!(
+        wlt_2
+            .stock()
+            .as_store()
+            .witness(witness)
+            .unwrap()
+            .unwrap()
+            .spv_proof
+            .as_ref(),
+        Some(&beyond_tip)
+    );
+}
+
 /// Transfer resolved entirely through Bitcoin Core, retrieving the witness TXs, with no
 /// SPV proof involved: the behaviour predating SPV support.
 #[test]
