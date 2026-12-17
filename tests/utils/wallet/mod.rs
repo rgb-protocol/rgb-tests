@@ -1751,6 +1751,16 @@ where
         resolver: &impl ResolveWitness,
     ) -> Status {
         self.sync();
+        self.accept_transfer_unsynced(consignment, report, resolver)
+    }
+
+    /// Like [`Self::accept_transfer_custom`], without syncing the wallet first.
+    pub fn accept_transfer_unsynced(
+        &mut self,
+        consignment: Transfer,
+        report: Option<&Report>,
+        resolver: &impl ResolveWitness,
+    ) -> Status {
         let validate_start = Instant::now();
         let schema_rules = AssetSchema::from(consignment.schema_id()).schema_rules();
         let validated_consignment = consignment

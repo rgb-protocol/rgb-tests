@@ -1174,6 +1174,7 @@ fn mainnet_wlt_receiving_test_asset(#[case] custom_invoice: bool) {
     initialize();
 
     let mut wlt_1 = BpTestWallet::with_descriptor(&DescriptorType::Wpkh);
+    // unsynced, so that no public mainnet indexer is queried
     let mut wlt_2 = BpTestWallet::new_mainnet();
 
     let contract_id = wlt_1.issue_nia(700, None);
@@ -1191,7 +1192,11 @@ fn mainnet_wlt_receiving_test_asset(#[case] custom_invoice: bool) {
     if custom_invoice {
         invoice.beneficiary = XChainNet::BitcoinRegtest(invoice.beneficiary.into_inner());
     }
-    wlt_1.send_to_invoice(&mut wlt_2, invoice, Some(1000), None, None);
+    // with the mainnet invoice, paying fails
+    let (consignment, ..) = wlt_1.pay_full(invoice, Some(1000), None, true, None);
+    // with the regtest invoice, the mainnet wallet rejects the regtest contract before resolving
+    // anything, so neither a sync nor a resolver is needed
+    wlt_2.accept_transfer_unsynced(consignment, None, &NoResolver);
 }
 
 #[test]

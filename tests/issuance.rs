@@ -506,7 +506,10 @@ fn issue_on_different_layers(#[case] scenario: &str) {
     initialize();
 
     let mut wlt_1 = if scenario == "liquid_mainnet_invoice" {
-        BpTestWallet::new_mainnet()
+        let mut wlt = BpTestWallet::new_mainnet();
+        // paying needs the mainnet UTXO holding the allocation
+        wlt.sync();
+        wlt
     } else {
         BpTestWallet::with_descriptor(&DescriptorType::Wpkh)
     };
@@ -583,7 +586,9 @@ fn issue_on_different_layers(#[case] scenario: &str) {
                 .set_amount_raw(issued_amt);
             let invoice = builder.finish();
             let (_, _, consignment) = wlt_1.pay_invoice(invoice, Some(500), Some(100));
-            wlt_2.accept_transfer(consignment.clone(), None);
+            // the mainnet wallet rejects the Liquid contract before resolving anything, so neither
+            // a sync nor a resolver is needed
+            wlt_2.accept_transfer_unsynced(consignment, None, &NoResolver);
         }
         _ => unreachable!(),
     }

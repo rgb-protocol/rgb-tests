@@ -18,6 +18,30 @@ impl BpTestWallet {
         import_schema_definitions: bool,
         keychains: Vec<Keychain>,
     ) -> Self {
+        let mut wallet = Self::new_unsynced(
+            descriptor_type,
+            network,
+            wallet_dir,
+            wallet_account,
+            instance,
+            import_schema_definitions,
+            keychains,
+        );
+        wallet.sync();
+        wallet
+    }
+
+    /// Like [`Self::new`], without syncing the wallet with its indexer.
+    #[allow(clippy::too_many_arguments)]
+    fn new_unsynced(
+        descriptor_type: Option<&DescriptorType>,
+        network: BpNetwork,
+        wallet_dir: PathBuf,
+        wallet_account: WalletAccount,
+        instance: u8,
+        import_schema_definitions: bool,
+        keychains: Vec<Keychain>,
+    ) -> Self {
         std::fs::create_dir_all(&wallet_dir).unwrap();
         let name = "bp_wallet_name";
         let bp_dir = wallet_dir.join(name);
@@ -74,17 +98,13 @@ impl BpTestWallet {
             WalletAccount::Public(_) => None,
         };
 
-        let mut wallet = Self {
+        Self {
             wallet,
             aux: signer,
             wallet_dir,
             instance,
             network: network_bp_to_bitcoin(network),
-        };
-
-        wallet.sync();
-
-        wallet
+        }
     }
 
     pub fn with_descriptor(descriptor_type: &DescriptorType) -> Self {
@@ -140,6 +160,8 @@ impl BpTestWallet {
         (wallet, seed)
     }
 
+    /// Mainnet wallet, left unsynced so that creating it doesn't query a public mainnet indexer:
+    /// call `sync` to fetch its UTXOs.
     pub fn new_mainnet() -> Self {
         let xpub_account = XpubAccount::from_str(
             "[c32338a7/86h/0h/0h]xpub6CmiK1xc7YwL472qm4zxeURFX8yMCSasioXujBjVMMzA3AKZr6KLQEmkzDge1Ezn2p43ZUysyx6gfajFVVnhtQ1AwbXEHrioLioXXgj2xW5"
@@ -159,7 +181,7 @@ impl BpTestWallet {
             .join("mainnet")
             .join(id);
 
-        Self::new(
+        Self::new_unsynced(
             Some(&DescriptorType::Wpkh),
             BpNetwork::Mainnet,
             wallet_dir,
