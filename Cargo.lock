@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "rgb-api"
-version = "0.11.2-rc.3"
+version = "0.11.2-rc.4"
 dependencies = [
  "amplify",
  "amplify_derive",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "rgb-invoicing"
-version = "0.11.2-rc.3"
+version = "0.11.2-rc.4"
 dependencies = [
  "amplify",
  "amplify_derive",
@@ -2613,7 +2613,7 @@ dependencies = [
 
 [[package]]
 name = "rgb-ops"
-version = "0.11.2-rc.3"
+version = "0.11.2-rc.4"
 dependencies = [
  "amplify",
  "amplify_derive",
@@ -2639,7 +2639,7 @@ dependencies = [
 
 [[package]]
 name = "rgb-psbt-utils"
-version = "0.11.2-rc.3"
+version = "0.11.2-rc.4"
 dependencies = [
  "amplify",
  "amplify_derive",
@@ -2655,7 +2655,7 @@ dependencies = [
 
 [[package]]
 name = "rgb-schemas"
-version = "0.11.2-rc.3"
+version = "0.11.2-rc.4"
 dependencies = [
  "amplify",
  "rgb-aluvm",
